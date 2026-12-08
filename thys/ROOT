@@ -9,8 +9,25 @@ session PRR_Math = PRR_LLVM_Base +
     PRR_Abstract
     PRR_State
 
-(* The verified LLVM implementation and its final Hoare triple. *)
-session PRR in "impl" = PRR_Math +
+(* Implementation infrastructure: cost bundle, memory access, linked structures,
+   and the wrappers that read and write the abstract state. *)
+session PRR_Impl_Base in "impl/base" = PRR_Math +
+  options [document = false, timeout = 0]
+  theories
+    PRR_Impl_Base
+    PRR_Impl_Steps
+
+(* The verified LLVM implementation: the program and the specification of each phase. *)
+session PRR_Core in "impl" = PRR_Impl_Base +
   options [document = false, timeout = 0]
   theories
     PRR_Impl
+    PRR_Setup
+    PRR_Loops
+    PRR_Rounds
+
+(* The complete program, the LLVM export to code/prr.ll and the final Hoare triple. *)
+session PRR in "impl/main" = PRR_Core +
+  options [document = false, timeout = 0]
+  theories
+    PRR_Main

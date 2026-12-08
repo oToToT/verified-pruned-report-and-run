@@ -112,6 +112,13 @@ graph and prints the matrices.
 * [x] Paper read; proof gaps identified and closed on paper (above).
 * [x] `model/prr_model.py` — executable model of Algorithms 3–4 checking every
       invariant above, Lemma 8, Lemma 9 and the potential on random graphs.
-* [ ] Isabelle2026 + AFP 2026 installed, `Isabelle_LLVM_Time` session built.
-* [ ] `PRR_Graph.thy`, `PRR_Abstract.thy`, `PRR_Impl.thy`, `PRR_Results.thy`.
-* [ ] LLVM export + C driver + `make run`.
+* [x] Isabelle2026 + AFP 2026 installed, the needed part of Isabelle/LLVM with Time
+      built as session `PRR_LLVM_Base`.
+* [x] `PRR_Graph.thy`, `PRR_Abstract.thy`, `PRR_State.thy`, `impl/` — all checked,
+      no `sorry`; final triple `prr_impl_correct` in `impl/main/PRR_Main.thy`.
+* [x] LLVM export (`code/prr.ll`) + C driver + `make run` / `make test`.
+
+Deviations from the plan above: the implementation uses one flat memory array with a
+header of region base addresses (`PRR_State.thy`) instead of separate arrays, and the
+final triple states the distance matrix; the predecessor matrix is proved correct
+(`final_correct`) but not exported in the triple.
