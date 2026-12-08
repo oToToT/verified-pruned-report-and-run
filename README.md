@@ -48,40 +48,110 @@ There is no `sorry` and no `quick_and_dirty` anywhere.
 
 Requirements:
 
-* Isabelle2026, with the AFP (2026) registered as a component.
-* A checkout of [isabelle_llvm_time](https://github.com/oToToT/isabelle_llvm_time).
-* `clang`.
+* Isabelle2026, with the AFP (2026) registered as a component (only for the proofs).
+* A checkout of [isabelle_llvm_time](https://github.com/oToToT/isabelle_llvm_time) (only for the proofs).
+* `clang` for `code/prr.ll`, and a C++20 compiler (`clang++` by default, `make CXX=g++` also works).
 
 ```sh
-make LLVM_TIME=/path/to/isabelle_llvm_time   # check all proofs, regenerate code/prr.ll, compile, run
+make LLVM_TIME=/path/to/isabelle_llvm_time   # check all proofs, regenerate code/prr.ll, test, run
 make proof                                     # only check the proofs (regenerates code/prr.ll)
 make generic                                   # only the weight-generic theories (needs only Isabelle/HOL)
-make run                                       # compile code/prr.ll with the C driver and run the example
-make test                                      # random graphs, compared with reference implementations
+make build                                     # compile code/prr.ll, the binding, CLI, tests and benchmark into build/
+make run                                       # the CLI on the examples
+make test                                      # the standalone tests
+make bench                                     # the benchmark (BENCH_ARGS="--reps 5 2000:20000" for other sizes)
 ```
 
-`make proof` builds the session `PRR_Johnson`, which includes `PRR`. The first build also builds the needed part of Isabelle/LLVM with
-Time and the AFP prerequisites, which takes a while. The LLVM code `code/prr.ll` is written by the
-`export_llvm` command at the end of the proof and is also committed, so `make run` works without
-Isabelle.
+`make proof` builds the session `PRR_Johnson`, which includes `PRR`. The first build also builds the needed
+part of Isabelle/LLVM with Time and the AFP prerequisites, which takes a while. The LLVM code `code/prr.ll`
+is written by the `export_llvm` command at the end of the proof and is also committed, so everything except
+`make proof` and `make generic` works without Isabelle.
 
-The driver `code/prr` accepts these inputs:
+### The C++20 binding
 
-* A graph in the format `n m` followed by `m` lines `u v w` (0-based vertices). With this input it prints
-  the distance matrix (`inf` for unreachable).
-* `--check FILE`, which compares the result with Dijkstra.
-* `--random N M SEED`, which does the same comparison on a random graph.
-* `--johnson [--check] FILE` for signed weights. It calls `prr_johnson` and prints `negative cycle` or the
-  distance matrix. With `--check` it compares with Bellman–Ford (negative cycles) and Floyd–Warshall on
-  (distance, edges) pairs.
-* `--jrandom N M SEED`: random graph with negative weights but no negative cycle (the weights are shifted
-  by a random potential). `--jrandom-any N M SEED`: random small signed weights, where negative cycles
-  are likely. Both are checked against the same references.
+`cpp/include/prr/prr.hpp` and `cpp/src/prr.cpp` wrap the two verified functions:
 
-The driver itself is not verified. It sorts the edges into CSR form, drops self-loops and keeps only the
-lightest of parallel edges (neither changes any distance pair), checks the size bounds of the theorem,
-calls `prr_apsp` and prints the result. In the signed modes it keeps self-loops, because a negative
-self-loop is a negative cycle.
+```cpp
+#include "prr/prr.hpp"
+
+std::vector<prr::Edge> edges{{0, 1, 4}, {0, 2, 2}, {2, 1, -3}};   // {from, to, weight}
+auto g = prr::CsrGraph::from_edges(3, edges);                       // O(n + m)
+
+prr::DistanceMatrix d = prr::apsp(g);                    // weights >= 0, otherwise throws
+std::optional<prr::DistanceMatrix> j = prr::johnson(g);  // signed weights; nullopt = negative cycle
+if (j) if (std::optional<prr::DistancePair> p = (*j)(0, 1)) std::cout << p->distance << ' ' << p->edges;
+```
+
+`(*j)(s, t)` is the least (distance, number of edges) pair, or `nullopt` if `t` is unreachable from `s`.
+The binding is not verified, and it is kept small:
+
+* `CsrGraph::from_edges` sorts the edges by source with a counting sort and keeps the lightest of parallel
+  edges, which does not change any distance pair. The theorems need distinct (source, target) pairs.
+  Self-loops are kept: the theorems allow them, and a negative one is a negative cycle.
+* `apsp` and `johnson` check the size and weight bounds of the theorems exactly, with 128-bit arithmetic,
+  and throw `prr::precondition_error` instead of calling the verified code when one fails.
+* `DistanceMatrix` owns the array returned by the verified code and decodes it (`apsp_out`, `jout`). The
+  input arrays are passed without copies: the theorems state that they are not changed.
+* The runtime functions that the generated code calls (`isabelle_llvm_calloc`, …) are defined in
+  `cpp/src/prr.cpp`.
+
+The CLI `build/prr [--johnson] [FILE]` reads a graph from `FILE` or stdin and prints the distance matrix
+(`inf` for unreachable). The format is `n m` followed by `m` lines `u v w`, with 0-based vertices. With
+`--johnson` the weights may be negative, and the output is `negative cycle` or the matrix.
+
+### Tests and benchmark
+
+`cpp/include/prr/reference.hpp` contains unverified C++20 reference implementations:
+
+* PR&R written directly from Algorithms 3 and 4 of the paper.
+* Dijkstra on (distance, edges) pairs.
+* Bellman–Ford, Floyd–Warshall on pairs, and Johnson (Bellman–Ford, then the reference PR&R).
+
+`cpp/tests/prr_test.cpp` is a standalone test program with no framework. It covers:
+
+* Hand-written cases: the empty graph, self-loops, parallel edges, ties broken by the number of edges,
+  unreachable vertices, zero cycles, and negative cycles, including ones not reachable from vertex 0.
+* Every precondition check of the binding, including weights exactly at the bound.
+* 432 random graphs. These include non-negative weights with many ties, signed weights shifted by a
+  random potential, and arbitrary small signed weights where negative cycles are common. On each graph the
+  verified code must agree with Dijkstra, the reference PR&R, Floyd–Warshall and the reference Johnson.
+
+The test also passes under ASan/UBSan and valgrind.
+
+`cpp/bench/prr_bench.cpp` prints the median time over 3 runs, in ms, on random graphs with weights in
+`0..1000`. On one core of the build container:
+
+|    n |      m | CSR  | verified `apsp` | reference PR&R | Dijkstra | verified `johnson` | reference Johnson |
+|-----:|-------:|-----:|----------------:|---------------:|---------:|-------------------:|------------------:|
+|  250 |   2500 | 0.01 |              22 |             19 |       11 |                 21 |                18 |
+|  500 |   5000 | 0.03 |             165 |            130 |       57 |                151 |               147 |
+|  500 |  50000 | 0.45 |             706 |            664 |      142 |                599 |               519 |
+| 1000 |  10000 | 0.06 |            1015 |            935 |      214 |               1011 |               829 |
+| 1000 | 100000 | 1.27 |            3665 |           3399 |      649 |               3832 |              3428 |
+
+The verified code is within about 10% of the hand-written reference PR&R. The binding's own work (CSR
+construction and checks) is negligible.
+
+Dijkstra is still 3–6× faster on these graphs. PR&R is optimal in the *path-comparison* model: it uses
+`O(n(n+m))` additions and comparisons, against `O(nm + n² log n)` for Dijkstra. On random graphs, however,
+Dijkstra's heap holds few entries and stays in cache. PR&R works on several `n × n` matrices: the verified
+layout uses `13n²` words, which is 104 MB at `n = 1000`, and its accesses jump between rows. The guarantee
+here is the operation count, not the wall-clock time on a particular machine.
+
+### Why CSR?
+
+The input format was chosen to match the algorithm, and it also costs nothing in speed:
+
+* **Modelling.** CSR is three flat arrays of 64-bit words, which Isabelle/LLVM supports directly. The out-edges
+  of `x` are an index range, so "iterate over the out-edges of `x`" is a simple counted loop, and its
+  relation to the abstract edge set is one lemma (`out_csr`). Edges are numbered `0 ..< m`, and PR&R keeps a
+  pointer `ptr[e]` per edge, which becomes a plain array indexed by the edge number. Adjacency lists of
+  pointers would need a heap-allocated linked structure in separation logic, for no gain.
+* **Speed.** CSR is also the standard format for static graphs in high-performance code. The out-edges of a
+  vertex are contiguous, so the scans in Settle and Initial Report read memory sequentially. The running
+  time is dominated by the `n × n` matrices anyway.
+* **Conversion.** CSR is cheap to build: `CsrGraph::from_edges` converts an edge list in `O(n + m)`, which
+  is under 1.3 ms for `m = 100000` in the benchmark above.
 
 ## Structure of the proof
 
@@ -101,7 +171,11 @@ self-loop is a negative cycle.
 | `thys/generic/PRR_Johnson.thy` | Johnson's reweighting for every ordered group: negative cycles, potentials, Bellman–Ford, `johnson_None`, `johnson_Some` |
 | `thys/impl/johnson/PRR_Johnson_Impl.thy` | Signed 64-bit Bellman–Ford, check, reweighting, call of PR&R, output; the LLVM export of both functions and the triple `johnson_impl_correct` |
 | `llvm_base/ROOT` | The session of the unmodified Isabelle/LLVM with Time theories that the proof needs |
-| `model/prr_model.py` | Executable model used to test the invariants and the potential before the proof |
+| `code/prr.ll`, `code/prr.h` | The generated LLVM code and its C header (`prr_apsp`, `prr_johnson`) |
+| `cpp/include/prr/prr.hpp`, `cpp/src/prr.cpp` | The C++20 binding (unverified) |
+| `cpp/include/prr/reference.hpp` | Unverified C++20 references: PR&R, Dijkstra, Bellman–Ford, Floyd–Warshall, Johnson |
+| `cpp/tools/prr_cli.cpp` | The command-line tool `build/prr` |
+| `cpp/tests/prr_test.cpp`, `cpp/bench/prr_bench.cpp`, `cpp/common/random_graphs.hpp` | Tests and benchmark |
 
 Each phase of the algorithm is specified with the cost `K + ψ(before) − ψ(after)`, where `ψ` is a weighted
 sum of the potential functions in `thys/generic/PRR_Abstract.thy`. The costs telescope over the run, so the total is
@@ -221,4 +295,5 @@ lemma (in johnson_csr) jres_iff:
 * The result is the matrix of distance pairs. Internally the algorithm also maintains the predecessor
   matrix `P`; its correctness is proved in `final_correct` but not stated in the final triple.
 * The trusted base is the Isabelle kernel, the Isabelle/LLVM code generator (shallow embedding to LLVM
-  text), the LLVM compiler, and the C driver.
+  text), the LLVM compiler, and the C++ binding (CSR construction, bound checks, decoding of the
+  result), which is tested but not verified.

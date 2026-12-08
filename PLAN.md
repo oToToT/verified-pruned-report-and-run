@@ -67,7 +67,8 @@ and for `(x,t) ∈ E` the static key `k(u,x,t) = (δ(u,x)+(w(x,t),1), t)`.
 
 `avail(u,x,t) ⟷ k(u,x,t) < lp(u,t) ∨ (lp(u,t) = k(u,x,t) ∧ u ∈ Q ∧ top H[u] = t)`
 
-Facts (all checked empirically by `model/prr_model.py`):
+Facts (all checked empirically by an executable Python model during development; the model has
+since been replaced by the C++20 reference in `cpp/include/prr/reference.hpp`):
 
 * `avail` only shrinks: pushes lower `lp`, settling sets it to `-∞`, and a
   `Q`-pop of `u` falsifies the second disjunct.
@@ -104,19 +105,21 @@ All structures are flat arrays, so the space bound O(n²+m) is also evident:
 * Graph: edge arrays `src, dst, w` (length `m`) and CSR out-adjacency.
 
 Sepref with the IICF array/time setup generates LLVM; `export_llvm` writes
-`code/prr.ll` and a C header; `make run` links a small C driver that reads a
-graph and prints the matrices.
+`code/prr.ll` and a C header; the C++20 binding in `cpp/` wraps it, and `make run`
+runs a small CLI that reads a graph and prints the matrices.
 
 ## Status
 
 * [x] Paper read; proof gaps identified and closed on paper (above).
-* [x] `model/prr_model.py` — executable model of Algorithms 3–4 checking every
-      invariant above, Lemma 8, Lemma 9 and the potential on random graphs.
+* [x] Executable model of Algorithms 3–4 checking every invariant above, Lemma 8,
+      Lemma 9 and the potential on random graphs (Python, used before the proof;
+      removed once the proof was done).
 * [x] Isabelle2026 + AFP 2026 installed, the needed part of Isabelle/LLVM with Time
       built as session `PRR_LLVM_Base`.
 * [x] `generic/PRR_Graph.thy`, `generic/PRR_Abstract.thy`, `PRR_State.thy`, `impl/` — all checked,
       no `sorry`; final triple `prr_impl_correct` in `impl/main/PRR_Main.thy`.
-* [x] LLVM export (`code/prr.ll`) + C driver + `make run` / `make test`.
+* [x] LLVM export (`code/prr.ll`) + C++20 binding, CLI, standalone tests against C++20
+      references, and benchmark (`make run` / `make test` / `make bench`).
 * [x] Weight type generalised: `generic/PRR_Graph.thy` and `generic/PRR_Abstract.thy` are
       parametric in `'w::weight` (δ defined by a minimum over simple walks instead of
       `LEAST`); `generic/PRR_Algorithm.thy` gives the whole algorithm with weight-operation
