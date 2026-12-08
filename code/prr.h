@@ -6,5 +6,6 @@
 
 
 int64_t* prr_apsp(int64_t, int64_t, int64_t*, int64_t*, int64_t*);
+int64_t* prr_johnson(int64_t, int64_t, int64_t*, int64_t*, int64_t*);
 
 #endif

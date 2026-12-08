@@ -21,7 +21,7 @@ llvm_htriple ($prr_cost n m ** graph_assn G gi ** \<up>(wf_input G))
 | Paper | Formalization |
 |---|---|
 | Real weights, path-comparison oracle | Non-negative integer weights `nat`, stored as 64-bit; precondition `2 * (sum of weights) < 2^63` rules out overflow |
-| Negative weights via reverse Johnson/Bellman–Ford (Sec. 4.2) | Out of scope (first version) |
+| Negative weights via reverse Johnson/Bellman–Ford (Sec. 4.2) | Johnson reweighting with Bellman–Ford potentials, signed 64-bit weights (`generic/PRR_Johnson.thy`, `impl/johnson/PRR_Johnson_Impl.thy`) |
 | Simple graph | Input precondition: no parallel edges, no self-loops |
 | Variants (k-nearest, Bulldoze, Double-Pruned) | Out of scope |
 
@@ -121,7 +121,11 @@ graph and prints the matrices.
       parametric in `'w::weight` (δ defined by a minimum over simple walks instead of
       `LEAST`); `generic/PRR_Algorithm.thy` gives the whole algorithm with weight-operation
       counters (`prr_correct`, `prr_weight_ops`); the implementation is the `nat` instance.
-* [ ] Negative weights (Johnson reweighting, Section 4.2).
+* [x] Negative weights (Johnson reweighting, Section 4.2): `generic/PRR_Johnson.thy` (Bellman–Ford
+      potentials from a virtual source, negative-cycle detection, distance pairs under
+      reweighting, `johnson_None`/`johnson_Some` for every ordered group) and
+      `impl/johnson/PRR_Johnson_Impl.thy` (LLVM function `prr_johnson`, final triple
+      `johnson_impl_correct`, cost `3100·(n+1)·(n+m+1)`).
 
 Deviations from the plan above: the implementation uses one flat memory array with a
 header of region base addresses (`PRR_State.thy`) instead of separate arrays, and the

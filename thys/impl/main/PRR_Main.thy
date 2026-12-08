@@ -87,9 +87,8 @@ declare
   init_body_impl_def[llvm_inline]
   init_impl_def[llvm_inline]
 
-export_llvm "prr_impl :: 64 word \<Rightarrow> 64 word \<Rightarrow> 64 word ptr \<Rightarrow> 64 word ptr \<Rightarrow> 64 word ptr \<Rightarrow> 64 word ptr llM"
-  is "int64_t *prr_apsp(int64_t, int64_t, int64_t*, int64_t*, int64_t*)"
-  file "../../../code/prr.ll"
+text \<open>The LLVM code is exported together with Johnson's variant, in
+  \<open>PRR_Johnson_Impl\<close>.\<close>
 
 subsection \<open>Reading the result\<close>
 
@@ -140,8 +139,11 @@ qed
 lemma bound_expand: "3000 * ((n + 1) * (n + m' + 1)) = 3000 * (n * n) + 3000 * (m' * n) + 6000 * n + 3000 * m' + 3000"
   by (simp add: algebra_simps)
 
+lemma wf_len: "wf mem \<Longrightarrow> length mem = msize n m'"
+  by (simp add: hdr_len)
+
 lemma prr_c_spec:
-  "prr_c n m' off dst wt \<le> SPEC (\<lambda>r. \<forall>s<n. \<forall>t<n. apsp_out n r s t = \<delta> s t)
+  "prr_c n m' off dst wt \<le> SPEC (\<lambda>r. (\<forall>s<n. \<forall>t<n. apsp_out n r s t = \<delta> s t) \<and> length r = msize n m')
      (\<lambda>_. Uc (3000 * ((n + 1) * (n + m' + 1))))"
   unfolding prr_c_def SPEC_def
   apply (spec_vcg rules: gwp_SPEC_final[OF setup_c_spec] gwp_SPEC_final[OF init_c_spec]
@@ -149,7 +151,7 @@ lemma prr_c_spec:
   using init_mem apply (all \<open>(not_cost, (simp; fail))?\<close>)
   apply (all \<open>(rule Some_le_SomeI, rule Uc_leI, uc_le)?\<close>)
   apply (all \<open>(not_cost, (elim conjE)?, rule final_arith[OF msize_eq RC_bound psi_init'], assumption)?\<close>)
-  apply (all \<open>(auto simp: sD_apsp_out[symmetric] dest: final_correct(2))?\<close>)
+  apply (all \<open>(auto simp: sD_apsp_out[symmetric] wf_len dest: final_correct(2))?\<close>)
   done
 
 lemma ht_from_hnr_simple:
@@ -166,7 +168,7 @@ theorem prr_impl_correct:
      ($Uc (3000 * ((n + 1) * (n + m' + 1)))
       ** hn_ctxt sa n ni ** hn_ctxt sa m' mi ** hn_ctxt ma off offi ** hn_ctxt ma dst dsti ** hn_ctxt ma wt wti)
      (prr_impl ni mi offi dsti wti)
-     (\<lambda>r. (EXS mem. \<up>(\<forall>s<n. \<forall>t<n. apsp_out n mem s t = \<delta> s t) ** ma mem r)
+     (\<lambda>r. (EXS mem. \<up>((\<forall>s<n. \<forall>t<n. apsp_out n mem s t = \<delta> s t) \<and> length mem = msize n m') ** ma mem r)
       ** hn_ctxt sa n ni ** hn_ctxt sa m' mi ** hn_ctxt ma off offi ** hn_ctxt ma dst dsti ** hn_ctxt ma wt wti)"
   apply (rule ht_from_hnr_simple)
   apply (rule hn_refine_ref)

@@ -30,3 +30,12 @@ session PRR in "impl/main" = PRR_Core +
   options [document = false, timeout = 0]
   theories
     PRR_Main
+
+(* Johnson's reweighting: Bellman-Ford on signed weights, then PR&R. Exports both
+   functions to code/prr.ll and proves the final Hoare triple of prr_johnson. *)
+session PRR_Johnson in "impl/johnson" = PRR +
+  options [document = false, timeout = 0]
+  sessions
+    PRR_Generic
+  theories
+    PRR_Johnson_Impl
