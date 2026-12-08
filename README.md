@@ -17,11 +17,11 @@ about the generated LLVM code. It covers both the result and an explicit bound o
 ```isabelle
 theorem (in prr_csr) prr_impl_correct:
   "llvm_htriple
-     ($Uc (3000 * ((n + 1) * (n + m' + 1)))
-      ** hn_ctxt sa n ni ** hn_ctxt sa m' mi ** hn_ctxt ma off offi ** hn_ctxt ma dst dsti ** hn_ctxt ma wt wti)
+     ($each_operation (3000 * ((n + 1) * (n + m' + 1)))
+      ** hn_ctxt nat64_assn n ni ** hn_ctxt nat64_assn m' mi ** hn_ctxt nat64_array_assn off offi ** hn_ctxt nat64_array_assn dst dsti ** hn_ctxt nat64_array_assn wt wti)
      (prr_impl ni mi offi dsti wti)
-     (λr. (EXS mem. ↑((∀s<n. ∀t<n. apsp_out n mem s t = δ s t) ∧ length mem = msize n m') ** ma mem r)
-      ** hn_ctxt sa n ni ** hn_ctxt sa m' mi ** hn_ctxt ma off offi ** hn_ctxt ma dst dsti ** hn_ctxt ma wt wti)"
+     (λr. (EXS mem. ↑((∀s<n. ∀t<n. apsp_out n mem s t = δ s t) ∧ length mem = memory_size n m') ** nat64_array_assn mem r)
+      ** hn_ctxt nat64_assn n ni ** hn_ctxt nat64_assn m' mi ** hn_ctxt nat64_array_assn off offi ** hn_ctxt nat64_array_assn dst dsti ** hn_ctxt nat64_array_assn wt wti)"
 ```
 
 (`thys/impl/main/PRR_Main.thy`). Reading it:
@@ -37,7 +37,7 @@ theorem (in prr_csr) prr_impl_correct:
   * The returned array `mem` stores it as follows: `mem[22 + s·n + t]` is the distance and
     `mem[22 + n² + s·n + t]` is the number of edges plus one, with `0` meaning unreachable. This is the
     definition `apsp_out`.
-* **Time.** `$Uc k` is `k` units of each elementary LLVM operation (load, store, add, compare, branch,
+* **Time.** `$each_operation k` is `k` units of each elementary LLVM operation (load, store, add, compare, branch,
   call, …, malloc per word), so the program executes at most `3000·(n+1)·(n+m+1)` operations of each kind.
   This is the `O(n(n+m))` bound of the paper, with an explicit constant.
 * The input arrays are left unchanged (`hn_ctxt ... ` appears in both pre- and postcondition).
@@ -90,7 +90,7 @@ The binding is not verified, and it is kept small:
   Self-loops are kept: the theorems allow them, and a negative one is a negative cycle.
 * `apsp` and `johnson` check the size and weight bounds of the theorems exactly, with 128-bit arithmetic,
   and throw `prr::precondition_error` instead of calling the verified code when one fails.
-* `DistanceMatrix` owns the array returned by the verified code and decodes it (`apsp_out`, `jout`). The
+* `DistanceMatrix` owns the array returned by the verified code and decodes it (`apsp_out`, `johnson_out`). The
   input arrays are passed without copies: the theorems state that they are not changed.
 * The runtime functions that the generated code calls (`isabelle_llvm_calloc`, …) are defined in
   `cpp/src/prr.cpp`.
@@ -144,7 +144,7 @@ The input format was chosen to match the algorithm, and it also costs nothing in
 
 * **Modelling.** CSR is three flat arrays of 64-bit words, which Isabelle/LLVM supports directly. The out-edges
   of `x` are an index range, so "iterate over the out-edges of `x`" is a simple counted loop, and its
-  relation to the abstract edge set is one lemma (`out_csr`). Edges are numbered `0 ..< m`, and PR&R keeps a
+  relation to the abstract edge set is one lemma (`out_neighbors_csr`). Edges are numbered `0 ..< m`, and PR&R keeps a
   pointer `ptr[e]` per edge, which becomes a plain array indexed by the edge number. Adjacency lists of
   pointers would need a heap-allocated linked structure in separation logic, for no gain.
 * **Speed.** CSR is also the standard format for static graphs in high-performance code. The out-edges of a
@@ -157,11 +157,11 @@ The input format was chosen to match the algorithm, and it also costs nothing in
 
 | File | Contents |
 |---|---|
-| `thys/generic/PRR_Graph.thy` | The class `weight`; distance pairs `δ`, the selected shortest-path tree (`pred`, `succ`), suffix and pruning lemmas |
+| `thys/generic/PRR_Graph.thy` | The class `weight`; distance pairs `δ`, the selected shortest-path tree (`tree_parent`, `tree_first_hop`), suffix and pruning lemmas |
 | `thys/generic/PRR_Abstract.thy` | PR&R as a state machine on an abstract state, its invariants (correctness), the potential `Φ` (running time), `final_correct` |
 | `thys/generic/PRR_Algorithm.thy` | The whole algorithm as one function counting its weight operations; `prr_correct`, `prr_weight_ops` for every weight type |
-| `thys/PRR_State.thy` | The memory layout: one array of 64-bit words, the abstraction `alpha` and the well-formedness `wf` |
-| `thys/impl/base/PRR_Impl_Base.thy` | Cost bundle `Uc`, memory access, linked lists (stack `H`, lists `C`), reading and writing the abstract fields |
+| `thys/PRR_State.thy` | The memory layout: one array of 64-bit words, the abstraction `alpha` and the well-formedness `well_formed_memory` |
+| `thys/impl/base/PRR_Impl_Base.thy` | Cost bundle `each_operation`, memory access, linked lists (stack `H`, lists `C`), reading and writing the abstract fields |
 | `thys/impl/base/PRR_Impl_Steps.thy` | The elementary steps (`relax`, `offer`, …) as NREST programs and their LLVM refinement; a while rule with a potential |
 | `thys/impl/PRR_Impl.thy` | Specifications of the elementary steps |
 | `thys/impl/PRR_Setup.thy` | Allocating and initialising the memory from the CSR input |
@@ -176,6 +176,30 @@ The input format was chosen to match the algorithm, and it also costs nothing in
 | `cpp/include/prr/reference.hpp` | Unverified C++20 references: PR&R, Dijkstra, Bellman–Ford, Floyd–Warshall, Johnson |
 | `cpp/tools/prr_cli.cpp` | The command-line tool `build/prr` |
 | `cpp/tests/prr_test.cpp`, `cpp/bench/prr_bench.cpp`, `cpp/common/random_graphs.hpp` | Tests and benchmark |
+
+### Names in the theories
+
+The theories use descriptive names; the paper's one-letter names appear only in comments. The abstract
+state (`record prr_state`) has these fields:
+
+| Paper | Isabelle | Meaning |
+|---|---|---|
+| `D[s,t]` | `distance st s t` | tentative distance pair (`None` = ∞) |
+| `P[s,t]` | `parent st s t` | predecessor of `t` on the tentative path from `s` |
+| `S[s,t]` | `first_hop st s t` | first vertex after `s` on that path |
+| settled | `settled st s t` | `t` is settled from `s` |
+| `L[s]` | `settled_order st s` | the vertices settled from `s`, in order |
+| `H[s]`, its keys | `stack st s`, `stack_key st s t` | the deletable stack and the key recorded at each push |
+| `C[x,u]` | `sources_via st x u` | the sources `s` with `x` settled from `s` and first hop `u` |
+| `ptr[e]` | `edge_pointer st e` | how far Initial Report has scanned `L[u]` for the edge `e = (s,u)` |
+| `Q` | `queue st` | sources whose stack top changed and has not been reported yet |
+
+The ground truth is `δ` (`delta`) with the shortest-path tree `tree_parent`, `tree_first_hop` and
+`edge_count`. In the implementation theories, `alpha_distance`, `alpha_parent`, … read these fields out
+of the memory array, and `well_formed_memory` states its invariants. Suffixes: `foo_prog` is a program in
+the NREST monad with costs, `foo_impl` is the LLVM code that sepref generates from it, and `foo_prog_spec`
+is its specification. `$each_operation k` is a cost budget of `k` of each elementary LLVM operation.
+Variables keep the paper's names (`n`, `m`, `s`, `t`, `x`, `u`, `w`, `E`).
 
 Each phase of the algorithm is specified with the cost `K + ψ(before) − ψ(after)`, where `ψ` is a weighted
 sum of the potential functions in `thys/generic/PRR_Abstract.thy`. The costs telescope over the run, so the total is
@@ -203,10 +227,10 @@ monotone. The edge weights must be non-negative. `nat`, `int`, `rat` and `real` 
   comparison uses at most two weight comparisons). For every weight type:
 
   ```isabelle
-  theorem (in prr_algo) prr_correct:
-    "v < n ⟹ sD (fst prr) v z = δ v z"
-    "v < n ⟹ reachable v z ⟹ z ≠ v ⟹ sP (fst prr) v z = pred v z"
-  theorem (in prr_algo) prr_weight_ops:
+  theorem (in prr_algorithm) prr_correct:
+    "v < n ⟹ distance (fst prr) v z = δ v z"
+    "v < n ⟹ reachable v z ⟹ z ≠ v ⟹ parent (fst prr) v z = tree_parent v z"
+  theorem (in prr_algorithm) prr_weight_ops:
     "fst (snd prr) ≤ n * (n + m)"                      (* weight additions *)
     "snd (snd prr) ≤ 2 * n * (n + m) + 2 * n * m"      (* key comparisons *)
   ```
@@ -237,12 +261,12 @@ rationals, reals). For a potential `h`, the reweighted graph has weights `w x t 
 is *feasible* if all reweighted weights are non-negative. The theory proves:
 
 * Every walk changes its length by exactly `h s - h t` under reweighting, so the distance pairs of the
-  original graph are those of the reweighted graph shifted back (`delta_rw`). The number of edges, and with
+  original graph are those of the reweighted graph shifted back (`delta_reweight`). The number of edges, and with
   it the tie-breaking, is unchanged.
 * A feasible potential exists if and only if there is no cycle of negative length.
 * `n` rounds of Bellman–Ford from the zero potential (a virtual source with 0-edges to every vertex) give
-  a feasible potential exactly when there is no negative cycle (`bf_ok_iff`).
-* For the whole algorithm `johnson`, `johnson = None ⟷ negcycle`. Otherwise it returns the distance pairs
+  a feasible potential exactly when there is no negative cycle (`bellman_ford_ok_iff`).
+* For the whole algorithm `johnson`, `johnson = None ⟷ negative_cycle`. Otherwise it returns the distance pairs
   `δ` of the original graph (`johnson_None`, `johnson_Some`).
 
 Without a negative cycle, `δ` is still the least (distance, edges) pair over all walks, and walks of at most
@@ -261,23 +285,23 @@ The LLVM function `prr_johnson` (`thys/impl/johnson/PRR_Johnson_Impl.thy`) takes
 ```isabelle
 theorem (in johnson_csr) johnson_impl_correct:
   "llvm_htriple
-     ($Uc (3100 * ((n + 1) * (n + mm + 1)))
-      ** hn_ctxt sa n ni ** hn_ctxt sa mm mi ** hn_ctxt ma off offi ** hn_ctxt ma dst dsti ** hn_ctxt ia wt wti)
+     ($each_operation (3100 * ((n + 1) * (n + mm + 1)))
+      ** hn_ctxt nat64_assn n ni ** hn_ctxt nat64_assn mm mi ** hn_ctxt nat64_array_assn off offi ** hn_ctxt nat64_array_assn dst dsti ** hn_ctxt int64_array_assn wt wti)
      (johnson_impl ni mi offi dsti wti)
-     (λr. (EXS out. ↑(jres out) ** ia out r)
-      ** hn_ctxt sa n ni ** hn_ctxt sa mm mi ** hn_ctxt ma off offi ** hn_ctxt ma dst dsti ** hn_ctxt ia wt wti)"
+     (λr. (EXS out. ↑(johnson_result out) ** int64_array_assn out r)
+      ** hn_ctxt nat64_assn n ni ** hn_ctxt nat64_assn mm mi ** hn_ctxt nat64_array_assn off offi ** hn_ctxt nat64_array_assn dst dsti ** hn_ctxt int64_array_assn wt wti)"
 
-lemma (in johnson_csr) jres_iff:
-  "jres out ⟷ length out = 1 + 2 * (n * n) ∧
-     (out ! 0 = 1 ⟷ (∃v d. wgraph.reach (set ees) ww v v d ∧ fst d < 0)) ∧
-     ((∄v d. wgraph.reach (set ees) ww v v d ∧ fst d < 0) ⟶
-       (∀s<n. ∀t<n. jout n out s t = wgraph.delta n (set ees) ww s t))"
+lemma (in johnson_csr) johnson_result_iff:
+  "johnson_result out ⟷ length out = 1 + 2 * (n * n) ∧
+     (out ! 0 = 1 ⟷ (∃v d. weighted_graph.has_walk (set ees) ww v v d ∧ fst d < 0)) ∧
+     ((∄v d. weighted_graph.has_walk (set ees) ww v v d ∧ fst d < 0) ⟶
+       (∀s<n. ∀t<n. johnson_out n out s t = weighted_graph.delta n (set ees) ww s t))"
 ```
 
-* **Output.** `ia` is an array of signed 64-bit words.
+* **Output.** `int64_array_assn` is an array of signed 64-bit words.
   * `out[0]` is 1 exactly when the graph has a closed walk of negative length.
   * Otherwise `out[1 + s·n + t]` is the distance and `out[1 + n² + s·n + t]` is the number of edges plus one,
-    with 0 meaning unreachable. This is `jout`.
+    with 0 meaning unreachable. This is `johnson_out`.
 * **Input conditions.** The locale `johnson_csr` has the same CSR conditions as `prr_csr` (self-loops are
   allowed).
   * The memory size of PR&R must be below `2^62`.

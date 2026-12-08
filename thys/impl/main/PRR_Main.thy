@@ -5,79 +5,79 @@ begin
 
 subsection \<open>The program\<close>
 
-definition prr_c :: "nat \<Rightarrow> nat \<Rightarrow> nat list \<Rightarrow> nat list \<Rightarrow> nat list \<Rightarrow> (nat list, ecost) nrest" where
-  "prr_c n m offA dstA wtA = doN {
-     mem \<leftarrow> setup_c n m offA dstA wtA;
-     mem \<leftarrow> init_c n mem;
-     rounds_c n mem }"
+definition prr_prog :: "nat \<Rightarrow> nat \<Rightarrow> nat list \<Rightarrow> nat list \<Rightarrow> nat list \<Rightarrow> (nat list, ecost) nrest" where
+  "prr_prog n m offA dstA wtA = doN {
+     mem \<leftarrow> setup_prog n m offA dstA wtA;
+     mem \<leftarrow> init_prog n mem;
+     rounds_prog n mem }"
 
-sepref_register prr_c
+sepref_register prr_prog
 
-sepref_def prr_impl is "uncurry4 prr_c" :: "sa\<^sup>k *\<^sub>a sa\<^sup>k *\<^sub>a ma\<^sup>k *\<^sub>a ma\<^sup>k *\<^sub>a ma\<^sup>k \<rightarrow>\<^sub>a ma"
-  unfolding prr_c_def nres_acost_bind_assoc by sepref
+sepref_def prr_impl is "uncurry4 prr_prog" :: "nat64_assn\<^sup>k *\<^sub>a nat64_assn\<^sup>k *\<^sub>a nat64_array_assn\<^sup>k *\<^sub>a nat64_array_assn\<^sup>k *\<^sub>a nat64_array_assn\<^sup>k \<rightarrow>\<^sub>a nat64_array_assn"
+  unfolding prr_prog_def nres_acost_bind_assoc by sepref
 
 text \<open>The helper functions are inlined into one LLVM function. This only affects code
   generation: the refinement theorems are those proved above.\<close>
 declare
-  mrd_impl_def[llvm_inline]
-  mwr_impl_def[llvm_inline]
-  idx_impl_def[llvm_inline]
-  Lpush_impl_def[llvm_inline]
-  Hrem_impl_def[llvm_inline]
-  Hpush_impl_def[llvm_inline]
-  Cpush_impl_def[llvm_inline]
-  Qpush_impl_def[llvm_inline]
-  Qpop_impl_def[llvm_inline]
-  rd_unset_impl_def[llvm_inline]
-  rd_Dnone_impl_def[llvm_inline]
-  rd_Dd_impl_def[llvm_inline]
-  rd_Dh_impl_def[llvm_inline]
-  rd_P_impl_def[llvm_inline]
-  rd_S_impl_def[llvm_inline]
-  rd_Kd_impl_def[llvm_inline]
-  rd_Kh_impl_def[llvm_inline]
-  rd_Hempty_impl_def[llvm_inline]
-  rd_Htop_impl_def[llvm_inline]
-  rd_Hnotin_impl_def[llvm_inline]
-  rd_notinQ_impl_def[llvm_inline]
-  rd_Qempty_impl_def[llvm_inline]
-  rd_Llen_impl_def[llvm_inline]
-  rd_L_impl_def[llvm_inline]
-  rd_ptr_impl_def[llvm_inline]
-  rd_Chead_impl_def[llvm_inline]
-  rd_off_impl_def[llvm_inline]
-  rd_dst_impl_def[llvm_inline]
-  rd_wt_impl_def[llvm_inline]
-  wr_D_impl_def[llvm_inline]
-  wr_K_impl_def[llvm_inline]
-  wr_P_impl_def[llvm_inline]
-  wr_S_impl_def[llvm_inline]
-  wr_set_impl_def[llvm_inline]
-  wr_ptr_impl_def[llvm_inline]
-  rd_Cnext_impl_def[llvm_inline]
-  lt3_impl_def[llvm_inline]
+  mem_read_impl_def[llvm_inline]
+  mem_write_impl_def[llvm_inline]
+  matrix_index_impl_def[llvm_inline]
+  settled_order_push_impl_def[llvm_inline]
+  stack_remove_impl_def[llvm_inline]
+  stack_push_impl_def[llvm_inline]
+  sources_via_push_impl_def[llvm_inline]
+  queue_push_impl_def[llvm_inline]
+  queue_pop_impl_def[llvm_inline]
+  read_unsettled_impl_def[llvm_inline]
+  read_distance_none_impl_def[llvm_inline]
+  read_distance_value_impl_def[llvm_inline]
+  read_distance_edges_impl_def[llvm_inline]
+  read_parent_impl_def[llvm_inline]
+  read_first_hop_impl_def[llvm_inline]
+  read_key_value_impl_def[llvm_inline]
+  read_key_edges_impl_def[llvm_inline]
+  read_stack_empty_impl_def[llvm_inline]
+  read_stack_top_impl_def[llvm_inline]
+  read_not_in_stack_impl_def[llvm_inline]
+  read_not_in_queue_impl_def[llvm_inline]
+  read_queue_empty_impl_def[llvm_inline]
+  read_settled_order_length_impl_def[llvm_inline]
+  read_settled_order_impl_def[llvm_inline]
+  read_edge_pointer_impl_def[llvm_inline]
+  read_sources_via_head_impl_def[llvm_inline]
+  read_offset_impl_def[llvm_inline]
+  read_target_impl_def[llvm_inline]
+  read_weight_impl_def[llvm_inline]
+  write_distance_impl_def[llvm_inline]
+  write_stack_key_impl_def[llvm_inline]
+  write_parent_impl_def[llvm_inline]
+  write_first_hop_impl_def[llvm_inline]
+  write_settled_impl_def[llvm_inline]
+  write_edge_pointer_impl_def[llvm_inline]
+  read_sources_via_next_impl_def[llvm_inline]
+  lex_less3_impl_def[llvm_inline]
   relax_impl_def[llvm_inline]
   settle_mark_impl_def[llvm_inline]
   offer_impl_def[llvm_inline]
-  rsz_impl_def[llvm_inline]
-  hdr_body_impl_def[llvm_inline]
-  off_body_impl_def[llvm_inline]
+  region_size_prog_impl_def[llvm_inline]
+  header_body_impl_def[llvm_inline]
+  offset_body_impl_def[llvm_inline]
   edge_body_impl_def[llvm_inline]
   setup_impl_def[llvm_inline]
   relax_body_impl_def[llvm_inline]
   relax_all_impl_def[llvm_inline]
-  popc_cond_impl_def[llvm_inline]
-  popc_body_impl_def[llvm_inline]
+  pop_settled_cond_impl_def[llvm_inline]
+  pop_settled_body_impl_def[llvm_inline]
   pop_settled_impl_def[llvm_inline]
   settle_impl_def[llvm_inline]
-  skip_cond_impl_def[llvm_inline]
-  skip_impl_def[llvm_inline]
-  ireport_edge_impl_def[llvm_inline]
-  ir_body_impl_def[llvm_inline]
-  ir_impl_def[llvm_inline]
-  cw_body_impl_def[llvm_inline]
-  pop_step_impl_def[llvm_inline]
-  qne_impl_def[llvm_inline]
+  skip_settled_cond_impl_def[llvm_inline]
+  skip_settled_impl_def[llvm_inline]
+  initial_report_edge_impl_def[llvm_inline]
+  initial_report_body_impl_def[llvm_inline]
+  initial_report_impl_def[llvm_inline]
+  scan_sources_body_impl_def[llvm_inline]
+  additional_report_step_impl_def[llvm_inline]
+  queue_nonempty_impl_def[llvm_inline]
   pop_all_impl_def[llvm_inline]
   run_body_impl_def[llvm_inline]
   run_impl_def[llvm_inline]
@@ -118,19 +118,19 @@ qed
 context prr_csr
 begin
 
-lemma sD_apsp_out: "s < n \<Longrightarrow> t < n \<Longrightarrow> sD (alpha mem) s t = apsp_out n mem s t"
-  by (simp add: alpha_sel aD_def G_def rbase_vals apsp_out_def add.assoc)
+lemma distance_apsp_out: "s < n \<Longrightarrow> t < n \<Longrightarrow> distance (alpha mem) s t = apsp_out n mem s t"
+  by (simp add: alpha_sel alpha_distance_def region_get_def region_base_vals apsp_out_def add.assoc)
 
 subsection \<open>Correctness and running time\<close>
 
-lemma RC_bound: "(RC + 10) * (n - 1) \<le> 600 * (m' * n) + 400 * (n * n) + 110 * n"
+lemma round_cost_bound: "(round_cost + 10) * (n - 1) \<le> 600 * (m' * n) + 400 * (n * n) + 110 * n"
 proof -
-  have "(RC + 10) * (n - 1) \<le> (RC + 10) * n" by simp
-  also have "\<dots> = 600 * (m' * n) + 400 * (n * n) + 110 * n" by (simp add: RC_def algebra_simps)
+  have "(round_cost + 10) * (n - 1) \<le> (round_cost + 10) * n" by simp
+  also have "\<dots> = 600 * (m' * n) + 400 * (n * n) + 110 * n" by (simp add: round_cost_def algebra_simps)
   finally show ?thesis .
 qed
 
-lemma psi_init': "psi init_st \<le> 700 * (n * n) + 1150 * (m' * n)"
+lemma psi_init': "psi initial_state \<le> 700 * (n * n) + 1150 * (m' * n)"
 proof -
   have "700 * (n * (n + m')) + 450 * (n * m') = 700 * (n * n) + 1150 * (m' * n)" by (simp add: algebra_simps)
   then show ?thesis using psi_init by linarith
@@ -139,19 +139,19 @@ qed
 lemma bound_expand: "3000 * ((n + 1) * (n + m' + 1)) = 3000 * (n * n) + 3000 * (m' * n) + 6000 * n + 3000 * m' + 3000"
   by (simp add: algebra_simps)
 
-lemma wf_len: "wf mem \<Longrightarrow> length mem = msize n m'"
-  by (simp add: hdr_len)
+lemma well_formed_memory_len: "well_formed_memory mem \<Longrightarrow> length mem = memory_size n m'"
+  by (simp add: header_ok_len)
 
-lemma prr_c_spec:
-  "prr_c n m' off dst wt \<le> SPEC (\<lambda>r. (\<forall>s<n. \<forall>t<n. apsp_out n r s t = \<delta> s t) \<and> length r = msize n m')
-     (\<lambda>_. Uc (3000 * ((n + 1) * (n + m' + 1))))"
-  unfolding prr_c_def SPEC_def
-  apply (spec_vcg rules: gwp_SPEC_final[OF setup_c_spec] gwp_SPEC_final[OF init_c_spec]
-      gwp_SPEC_final[OF rounds_c_spec])
+lemma prr_prog_spec:
+  "prr_prog n m' off dst wt \<le> SPEC (\<lambda>r. (\<forall>s<n. \<forall>t<n. apsp_out n r s t = \<delta> s t) \<and> length r = memory_size n m')
+     (\<lambda>_. each_operation (3000 * ((n + 1) * (n + m' + 1))))"
+  unfolding prr_prog_def SPEC_def
+  apply (spec_vcg rules: gwp_SPEC_final[OF setup_prog_spec] gwp_SPEC_final[OF init_prog_spec]
+      gwp_SPEC_final[OF rounds_prog_spec])
   using init_mem apply (all \<open>(not_cost, (simp; fail))?\<close>)
-  apply (all \<open>(rule Some_le_SomeI, rule Uc_leI, uc_le)?\<close>)
-  apply (all \<open>(not_cost, (elim conjE)?, rule final_arith[OF msize_eq RC_bound psi_init'], assumption)?\<close>)
-  apply (all \<open>(auto simp: sD_apsp_out[symmetric] wf_len dest: final_correct(2))?\<close>)
+  apply (all \<open>(rule Some_le_SomeI, rule each_operation_leI, uc_le)?\<close>)
+  apply (all \<open>(not_cost, (elim conjE)?, rule final_arith[OF memory_size_eq round_cost_bound psi_init'], assumption)?\<close>)
+  apply (all \<open>(auto simp: distance_apsp_out[symmetric] well_formed_memory_len dest: final_correct(2))?\<close>)
   done
 
 lemma ht_from_hnr_simple:
@@ -165,15 +165,15 @@ text \<open>The end-to-end result: on a graph in CSR form with \<open>n\<close> 
   shortest distance pair \<open>\<delta> s t\<close> for every pair of vertices, in \<open>O(n (n + m))\<close> steps.\<close>
 theorem prr_impl_correct:
   "llvm_htriple
-     ($Uc (3000 * ((n + 1) * (n + m' + 1)))
-      ** hn_ctxt sa n ni ** hn_ctxt sa m' mi ** hn_ctxt ma off offi ** hn_ctxt ma dst dsti ** hn_ctxt ma wt wti)
+     ($each_operation (3000 * ((n + 1) * (n + m' + 1)))
+      ** hn_ctxt nat64_assn n ni ** hn_ctxt nat64_assn m' mi ** hn_ctxt nat64_array_assn off offi ** hn_ctxt nat64_array_assn dst dsti ** hn_ctxt nat64_array_assn wt wti)
      (prr_impl ni mi offi dsti wti)
-     (\<lambda>r. (EXS mem. \<up>((\<forall>s<n. \<forall>t<n. apsp_out n mem s t = \<delta> s t) \<and> length mem = msize n m') ** ma mem r)
-      ** hn_ctxt sa n ni ** hn_ctxt sa m' mi ** hn_ctxt ma off offi ** hn_ctxt ma dst dsti ** hn_ctxt ma wt wti)"
+     (\<lambda>r. (EXS mem. \<up>((\<forall>s<n. \<forall>t<n. apsp_out n mem s t = \<delta> s t) \<and> length mem = memory_size n m') ** nat64_array_assn mem r)
+      ** hn_ctxt nat64_assn n ni ** hn_ctxt nat64_assn m' mi ** hn_ctxt nat64_array_assn off offi ** hn_ctxt nat64_array_assn dst dsti ** hn_ctxt nat64_array_assn wt wti)"
   apply (rule ht_from_hnr_simple)
   apply (rule hn_refine_ref)
    apply (rule prr_impl.refine[to_hnr, unfolded APP_def PR_CONST_def])
-  using prr_c_spec unfolding SPEC_REST_emb'_conv .
+  using prr_prog_spec unfolding SPEC_REST_emb'_conv .
 
 end
 

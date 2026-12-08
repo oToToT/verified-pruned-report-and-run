@@ -14,125 +14,125 @@ end
 text \<open>Postconditions: a cost goal is closed by counting, the remaining goals by simp.\<close>
 method post uses simps splits =
   ((simp only: not_True_eq_False; fail)
-   | (rule Some_le_SomeI, rule Uc_leI, uc_le, ((simp (no_asm); fail) | simp add: simps))
+   | (rule Some_le_SomeI, rule each_operation_leI, uc_le, ((simp (no_asm); fail) | simp add: simps))
    | (simp add: simps split: splits; fail))
 
-definition lt3 :: "nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> (bool, ecost) nrest" where
-  "lt3 a1 a2 a3 b1 b2 b3 = doN {
-     c1 \<leftarrow> ltc a1 b1;
+definition lex_less3 :: "nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> (bool, ecost) nrest" where
+  "lex_less3 a1 a2 a3 b1 b2 b3 = doN {
+     c1 \<leftarrow> less_op a1 b1;
      MIf c1 (RETURNT True) (doN {
-       e1 \<leftarrow> eqc a1 b1;
+       e1 \<leftarrow> eq_op a1 b1;
        MIf e1 (doN {
-         c2 \<leftarrow> ltc a2 b2;
+         c2 \<leftarrow> less_op a2 b2;
          MIf c2 (RETURNT True) (doN {
-           e2 \<leftarrow> eqc a2 b2;
-           MIf e2 (ltc a3 b3) (RETURNT False) }) })
+           e2 \<leftarrow> eq_op a2 b2;
+           MIf e2 (less_op a3 b3) (RETURNT False) }) })
        (RETURNT False) }) }"
 
-definition relax_c :: "nat \<Rightarrow> nat list \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> (nat list, ecost) nrest" where
-  "relax_c n mem s x t w = doN {
-     ns \<leftarrow> rd_unset n mem s t;
+definition relax_prog :: "nat \<Rightarrow> nat list \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> (nat list, ecost) nrest" where
+  "relax_prog n mem s x t w = doN {
+     ns \<leftarrow> read_unsettled n mem s t;
      MIf ns (doN {
-       dx \<leftarrow> rd_Dd n mem s x;
-       hx \<leftarrow> rd_Dh n mem s x;
-       nd \<leftarrow> addc dx w;
-       nh \<leftarrow> addc hx 1;
-       none \<leftarrow> rd_Dnone n mem s t;
+       dx \<leftarrow> read_distance_value n mem s x;
+       hx \<leftarrow> read_distance_edges n mem s x;
+       nd \<leftarrow> add_op dx w;
+       nh \<leftarrow> add_op hx 1;
+       none \<leftarrow> read_distance_none n mem s t;
        upd \<leftarrow> MIf none (RETURNT True) (doN {
-         dt \<leftarrow> rd_Dd n mem s t;
-         ht \<leftarrow> rd_Dh n mem s t;
-         pt \<leftarrow> rd_P n mem s t;
-         lt3 nd nh x dt ht pt });
+         dt \<leftarrow> read_distance_value n mem s t;
+         ht \<leftarrow> read_distance_edges n mem s t;
+         pt \<leftarrow> read_parent n mem s t;
+         lex_less3 nd nh x dt ht pt });
        MIf upd (doN {
-         mem \<leftarrow> wr_D n mem s t nd nh;
-         mem \<leftarrow> wr_P n mem s t x;
-         bsx \<leftarrow> eqc s x;
-         sv \<leftarrow> MIf bsx (RETURNT t) (rd_S n mem s x);
-         mem \<leftarrow> wr_S n mem s t sv;
+         mem \<leftarrow> write_distance n mem s t nd nh;
+         mem \<leftarrow> write_parent n mem s t x;
+         bsx \<leftarrow> eq_op s x;
+         sv \<leftarrow> MIf bsx (RETURNT t) (read_first_hop n mem s x);
+         mem \<leftarrow> write_first_hop n mem s t sv;
          RETURNT mem }) (RETURNT mem) })
      (RETURNT mem) }"
 
-definition settle_mark_c :: "nat \<Rightarrow> nat list \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> (nat list, ecost) nrest" where
-  "settle_mark_c n mem s x = doN {
-     u \<leftarrow> rd_S n mem s x;
-     mem \<leftarrow> wr_set n mem s x;
-     mem \<leftarrow> Lpush_c n mem s x;
-     b \<leftarrow> eqc s x;
-     MIf b (RETURNT mem) (Cpush_c n mem x u s) }"
+definition settle_mark_prog :: "nat \<Rightarrow> nat list \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> (nat list, ecost) nrest" where
+  "settle_mark_prog n mem s x = doN {
+     u \<leftarrow> read_first_hop n mem s x;
+     mem \<leftarrow> write_settled n mem s x;
+     mem \<leftarrow> settled_order_push_prog n mem s x;
+     b \<leftarrow> eq_op s x;
+     MIf b (RETURNT mem) (sources_via_push_prog n mem x u s) }"
 
-definition offer_c :: "nat \<Rightarrow> nat list \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> (nat list, ecost) nrest" where
-  "offer_c n mem s t = doN {
-     ns \<leftarrow> rd_unset n mem s t;
+definition offer_prog :: "nat \<Rightarrow> nat list \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> (nat list, ecost) nrest" where
+  "offer_prog n mem s t = doN {
+     ns \<leftarrow> read_unsettled n mem s t;
      MIf ns (doN {
-       none \<leftarrow> rd_Dnone n mem s t;
+       none \<leftarrow> read_distance_none n mem s t;
        MIf none (RETURNT mem) (doN {
-         d \<leftarrow> rd_Dd n mem s t;
-         h \<leftarrow> rd_Dh n mem s t;
-         he \<leftarrow> rd_Hempty mem s;
+         d \<leftarrow> read_distance_value n mem s t;
+         h \<leftarrow> read_distance_edges n mem s t;
+         he \<leftarrow> read_stack_empty mem s;
          lt \<leftarrow> MIf he (RETURNT True) (doN {
-           v \<leftarrow> rd_Htop mem s;
-           kd \<leftarrow> rd_Kd n mem s v;
-           kh \<leftarrow> rd_Kh n mem s v;
-           lt3 d h t kd kh v });
+           v \<leftarrow> read_stack_top mem s;
+           kd \<leftarrow> read_key_value n mem s v;
+           kh \<leftarrow> read_key_edges n mem s v;
+           lex_less3 d h t kd kh v });
          MIf lt (doN {
-           nin \<leftarrow> rd_Hnotin n mem s t;
-           mem \<leftarrow> MIf nin (RETURNT mem) (Hrem_c n mem s t);
-           mem \<leftarrow> Hpush_c n mem s t;
-           mem \<leftarrow> wr_K n mem s t d h;
-           nq \<leftarrow> rd_notinQ mem s;
-           MIf nq (Qpush_c mem s) (RETURNT mem) }) (RETURNT mem) }) })
+           nin \<leftarrow> read_not_in_stack n mem s t;
+           mem \<leftarrow> MIf nin (RETURNT mem) (stack_remove_prog n mem s t);
+           mem \<leftarrow> stack_push_prog n mem s t;
+           mem \<leftarrow> write_stack_key n mem s t d h;
+           nq \<leftarrow> read_not_in_queue mem s;
+           MIf nq (queue_push_prog mem s) (RETURNT mem) }) (RETURNT mem) }) })
      (RETURNT mem) }"
 
-sepref_register lt3 relax_c settle_mark_c offer_c
+sepref_register lex_less3 relax_prog settle_mark_prog offer_prog
 
-sepref_def lt3_impl is "uncurry5 lt3" :: "sa\<^sup>k *\<^sub>a sa\<^sup>k *\<^sub>a sa\<^sup>k *\<^sub>a sa\<^sup>k *\<^sub>a sa\<^sup>k *\<^sub>a sa\<^sup>k \<rightarrow>\<^sub>a bool1_assn"
-  unfolding lt3_def arith_defs nres_acost_bind_assoc by sepref
+sepref_def lex_less3_impl is "uncurry5 lex_less3" :: "nat64_assn\<^sup>k *\<^sub>a nat64_assn\<^sup>k *\<^sub>a nat64_assn\<^sup>k *\<^sub>a nat64_assn\<^sup>k *\<^sub>a nat64_assn\<^sup>k *\<^sub>a nat64_assn\<^sup>k \<rightarrow>\<^sub>a bool1_assn"
+  unfolding lex_less3_def arith_defs nres_acost_bind_assoc by sepref
 
-sepref_def relax_impl is "uncurry5 relax_c" :: "sa\<^sup>k *\<^sub>a ma\<^sup>d *\<^sub>a sa\<^sup>k *\<^sub>a sa\<^sup>k *\<^sub>a sa\<^sup>k *\<^sub>a sa\<^sup>k \<rightarrow>\<^sub>a ma"
-  unfolding relax_c_def arith_defs nres_acost_bind_assoc
+sepref_def relax_impl is "uncurry5 relax_prog" :: "nat64_assn\<^sup>k *\<^sub>a nat64_array_assn\<^sup>d *\<^sub>a nat64_assn\<^sup>k *\<^sub>a nat64_assn\<^sup>k *\<^sub>a nat64_assn\<^sup>k *\<^sub>a nat64_assn\<^sup>k \<rightarrow>\<^sub>a nat64_array_assn"
+  unfolding relax_prog_def arith_defs nres_acost_bind_assoc
   apply (annot_snat_const "TYPE(64)")? by sepref
 
-sepref_def settle_mark_impl is "uncurry3 settle_mark_c" :: "sa\<^sup>k *\<^sub>a ma\<^sup>d *\<^sub>a sa\<^sup>k *\<^sub>a sa\<^sup>k \<rightarrow>\<^sub>a ma"
-  unfolding settle_mark_c_def arith_defs nres_acost_bind_assoc
+sepref_def settle_mark_impl is "uncurry3 settle_mark_prog" :: "nat64_assn\<^sup>k *\<^sub>a nat64_array_assn\<^sup>d *\<^sub>a nat64_assn\<^sup>k *\<^sub>a nat64_assn\<^sup>k \<rightarrow>\<^sub>a nat64_array_assn"
+  unfolding settle_mark_prog_def arith_defs nres_acost_bind_assoc
   apply (annot_snat_const "TYPE(64)")? by sepref
 
-sepref_def offer_impl is "uncurry3 offer_c" :: "sa\<^sup>k *\<^sub>a ma\<^sup>d *\<^sub>a sa\<^sup>k *\<^sub>a sa\<^sup>k \<rightarrow>\<^sub>a ma"
-  unfolding offer_c_def arith_defs nres_acost_bind_assoc
+sepref_def offer_impl is "uncurry3 offer_prog" :: "nat64_assn\<^sup>k *\<^sub>a nat64_array_assn\<^sup>d *\<^sub>a nat64_assn\<^sup>k *\<^sub>a nat64_assn\<^sup>k \<rightarrow>\<^sub>a nat64_array_assn"
+  unfolding offer_prog_def arith_defs nres_acost_bind_assoc
   apply (annot_snat_const "TYPE(64)")? by sepref
 
-lemma lt3_spec: "lt3 a1 a2 a3 b1 b2 b3 \<le> SPEC (\<lambda>r. r = (((a1,a2),a3) < ((b1,b2),b3))) (\<lambda>_. Uc 10)"
-  unfolding lt3_def SPEC_def arith_defs
+lemma lex_less3_spec: "lex_less3 a1 a2 a3 b1 b2 b3 \<le> SPEC (\<lambda>r. r = (((a1,a2),a3) < ((b1,b2),b3))) (\<lambda>_. each_operation 10)"
+  unfolding lex_less3_def SPEC_def arith_defs
   apply (spec_vcg rules: )
   apply (all \<open>(post simps: less_prod_def)?\<close>)
   done
 
-lemmas lt3_rule = gwp_SPEC_final[OF lt3_spec]
+lemmas lex_less3_rule = gwp_SPEC_final[OF lex_less3_spec]
 
 context prr_csr
 begin
 
-lemma aS_lt: "wf mem \<Longrightarrow> s < n \<Longrightarrow> t < n \<Longrightarrow> sS (alpha mem) s t < n"
+lemma alpha_first_hop_lt: "well_formed_memory mem \<Longrightarrow> s < n \<Longrightarrow> t < n \<Longrightarrow> first_hop (alpha mem) s t < n"
   using PS_range by (simp add: alpha_sel)
 
-lemma aP_lt: "wf mem \<Longrightarrow> s < n \<Longrightarrow> t < n \<Longrightarrow> sP (alpha mem) s t < n"
+lemma alpha_parent_lt: "well_formed_memory mem \<Longrightarrow> s < n \<Longrightarrow> t < n \<Longrightarrow> parent (alpha mem) s t < n"
   using PS_range by (simp add: alpha_sel)
 
-lemma Htop_lt: "wf mem \<Longrightarrow> sH (alpha mem) s \<noteq> [] \<Longrightarrow> hd (sH (alpha mem) s) < n"
-  using aH_range[of mem "hd (aH mem s)" s] by (simp add: alpha_sel)
+lemma Htop_lt: "well_formed_memory mem \<Longrightarrow> stack (alpha mem) s \<noteq> [] \<Longrightarrow> hd (stack (alpha mem) s) < n"
+  using alpha_stack_range[of mem "hd (alpha_stack mem s)" s] by (simp add: alpha_sel)
 
-lemmas rw_rules = rd_unset_rule rd_Dnone_rule rd_Dd_rule rd_Dh_rule rd_P_rule rd_S_rule
-  rd_Kd_rule rd_Kh_rule rd_Hempty_rule rd_Htop_rule rd_Hnotin_rule rd_notinQ_rule rd_Qempty_rule
-  rd_Llen_rule rd_L_rule rd_ptr_rule rd_Chead_rule rd_off_rule rd_dst_rule rd_wt_rule
-  wr_D_rule wr_K_rule wr_P_rule wr_S_rule wr_set_rule wr_ptr_rule
-  gwp_SPEC_final[OF Lpush_a] gwp_SPEC_final[OF Hrem_a] gwp_SPEC_final[OF Hpush_a]
-  gwp_SPEC_final[OF Cpush_a] gwp_SPEC_final[OF Qpush_a] lt3_rule
+lemmas read_write_rules = read_unsettled_rule read_distance_none_rule read_distance_value_rule read_distance_edges_rule read_parent_rule read_first_hop_rule
+  read_key_value_rule read_key_edges_rule read_stack_empty_rule read_stack_top_rule read_not_in_stack_rule read_not_in_queue_rule read_queue_empty_rule
+  read_settled_order_length_rule read_settled_order_rule read_edge_pointer_rule read_sources_via_head_rule read_offset_rule read_target_rule read_weight_rule
+  write_distance_rule write_stack_key_rule write_parent_rule write_first_hop_rule write_settled_rule write_edge_pointer_rule
+  gwp_SPEC_final[OF settled_order_push_a] gwp_SPEC_final[OF stack_remove_a] gwp_SPEC_final[OF stack_push_a]
+  gwp_SPEC_final[OF sources_via_push_a] gwp_SPEC_final[OF queue_push_a] lex_less3_rule
 
 end
 
 subsection \<open>A while rule for the cost bundle\<close>
 
-lemma Ucost_le_cancel: "a *m Ucost \<le> b *m Ucost \<Longrightarrow> a \<le> b"
-  unfolding less_eq_acost_def costmult_def Ucost_def
+lemma one_of_each_operation_le_cancel: "a *m one_of_each_operation \<le> b *m one_of_each_operation \<Longrightarrow> a \<le> b"
+  unfolding less_eq_acost_def costmult_def one_of_each_operation_def
   by (drule spec[of _ "''add''"]) simp
 
 lemma if_le_cases: "(b \<Longrightarrow> x \<le> A) \<Longrightarrow> (\<not> b \<Longrightarrow> x \<le> B) \<Longrightarrow> x \<le> (if b then A else B)"
@@ -141,17 +141,17 @@ lemma if_le_cases: "(b \<Longrightarrow> x \<le> A) \<Longrightarrow> (\<not> b 
 text \<open>Total correctness and cost of a loop from specifications of its condition and its
   body. The program carries the trivial invariant; the proof invariant \<open>I\<close> and the
   potential \<open>E\<close> are supplied here.\<close>
-lemma while_Uc:
+lemma while_each_operation:
   fixes E :: "'s \<Rightarrow> nat" and c :: "'s \<Rightarrow> ('s, ecost) nrest" and bm :: "'s \<Rightarrow> (bool, ecost) nrest"
   assumes I0: "I s0"
-    and cond: "\<And>s. I s \<Longrightarrow> bm s \<le> SPEC (\<lambda>b. b = B s) (\<lambda>_. Uc cb)"
-    and body: "\<And>s. I s \<Longrightarrow> B s \<Longrightarrow> c s \<le> SPEC (\<lambda>s'. I s' \<and> cf s s' + cb + 2 + E s' \<le> E s) (\<lambda>s'. Uc (cf s s'))"
+    and cond: "\<And>s. I s \<Longrightarrow> bm s \<le> SPEC (\<lambda>b. b = B s) (\<lambda>_. each_operation cb)"
+    and body: "\<And>s. I s \<Longrightarrow> B s \<Longrightarrow> c s \<le> SPEC (\<lambda>s'. I s' \<and> cf s s' + cb + 2 + E s' \<le> E s) (\<lambda>s'. each_operation (cf s s'))"
   shows "monadic_WHILEIT (\<lambda>_. True) bm c s0
-      \<le> SPEC (\<lambda>s. I s \<and> \<not> B s \<and> E s \<le> E s0) (\<lambda>s. Uc (E s0 - E s + cb + 2))"
+      \<le> SPEC (\<lambda>s. I s \<and> \<not> B s \<and> E s \<le> E s0) (\<lambda>s. each_operation (E s0 - E s + cb + 2))"
 proof -
-  have "monadic_WHILEIT (\<lambda>_. True) bm c s0 \<le> monadic_WHILEIET I (\<lambda>s. E s *m Ucost) bm c s0"
+  have "monadic_WHILEIT (\<lambda>_. True) bm c s0 \<le> monadic_WHILEIET I (\<lambda>s. E s *m one_of_each_operation) bm c s0"
     unfolding monadic_WHILEIET_def by (rule WHILEIT_weaken) simp
-  also have "\<dots> \<le> SPEC (\<lambda>s. I s \<and> \<not> B s \<and> E s \<le> E s0) (\<lambda>s. Uc (E s0 - E s + cb + 2))"
+  also have "\<dots> \<le> SPEC (\<lambda>s. I s \<and> \<not> B s \<and> E s \<le> E s0) (\<lambda>s. each_operation (E s0 - E s + cb + 2))"
     unfolding SPEC_def
     apply (rule gwp_specifies_I)
     apply (rule gwp_monadic_WHILEIET)
@@ -170,9 +170,9 @@ proof -
         done
       subgoal
         apply (rule loop_exit_conditionI)
-        apply (drule Ucost_le_cancel)
-        apply (simp add: costmult_minus_distrib lift_Ucost)
-        apply (rule Uc_leI, uc_le, simp)
+        apply (drule one_of_each_operation_le_cancel)
+        apply (simp add: costmult_minus_distrib lift_one_of_each_operation)
+        apply (rule each_operation_leI, uc_le, simp)
         done
       done
     subgoal by (rule I0)
@@ -213,24 +213,24 @@ next
   qed
 qed
 
-lemma ltc_spec: "ltc a b \<le> SPEC (\<lambda>r. r = (a < b)) (\<lambda>_. Uc 1)"
+lemma less_op_spec: "less_op a b \<le> SPEC (\<lambda>r. r = (a < b)) (\<lambda>_. each_operation 1)"
   unfolding SPEC_def arith_defs
   apply (spec_vcg rules: )
   apply (all \<open>(post simps: )?\<close>)
   done
 
-lemma addc_spec:
-  assumes "a + b < MAXW"
-  shows "addc a b \<le> SPEC (\<lambda>r. r = a + b) (\<lambda>_. Uc 1)"
+lemma add_op_spec:
+  assumes "a + b < word_bound"
+  shows "add_op a b \<le> SPEC (\<lambda>r. r = a + b) (\<lambda>_. each_operation 1)"
   unfolding SPEC_def arith_defs
   apply (spec_vcg rules: )
   using assms apply (all \<open>(not_cost, (simp; fail))?\<close>)
   apply (all \<open>(post simps: )?\<close>)
   done
 
-lemma mulc_spec:
-  assumes "a * b < MAXW"
-  shows "mulc a b \<le> SPEC (\<lambda>r. r = a * b) (\<lambda>_. Uc 1)"
+lemma mul_op_spec:
+  assumes "a * b < word_bound"
+  shows "mul_op a b \<le> SPEC (\<lambda>r. r = a * b) (\<lambda>_. each_operation 1)"
   unfolding SPEC_def arith_defs
   apply (spec_vcg rules: )
   using assms apply (all \<open>(not_cost, (simp; fail))?\<close>)
