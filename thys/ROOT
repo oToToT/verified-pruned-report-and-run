@@ -2,10 +2,15 @@ chapter PRR
 
 (* Pure mathematics of Pruned Report-and-Run: graphs, invariants, potential,
    and the memory layout of the implementation. *)
-session PRR_Math = HOL +
+session PRR_Math = PRR_LLVM_Base +
   options [document = false]
-  sessions "HOL-Library"
   theories
     PRR_Graph
     PRR_Abstract
     PRR_State
+
+(* The verified LLVM implementation and its final Hoare triple. *)
+session PRR in "impl" = PRR_Math +
+  options [document = false, timeout = 0]
+  theories
+    PRR_Impl
