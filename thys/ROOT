@@ -1,12 +1,11 @@
 chapter PRR
 
-(* Pure mathematics of Pruned Report-and-Run: graphs, invariants, potential,
-   and the memory layout of the implementation. *)
+(* The memory layout of the implementation (the nat/int64 instance). *)
 session PRR_Math = PRR_LLVM_Base +
   options [document = false]
+  sessions
+    PRR_Generic
   theories
-    PRR_Graph
-    PRR_Abstract
     PRR_State
 
 (* Implementation infrastructure: cost bundle, memory access, linked structures,

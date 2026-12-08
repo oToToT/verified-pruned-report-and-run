@@ -51,7 +51,7 @@ proof -
   show "snd (the (sD st v z)) + 2 < MAXW" using D ab n2_lt by simp
 qed
 
-definition psi :: "prr_st \<Rightarrow> nat" where
+definition psi :: "nat prr_st \<Rightarrow> nat" where
   "psi st = 700 * Phi_settle st + 400 * Phi_scan st + 100 * Phi_H st + 50 * Phi_ptr st"
 
 lemma sptr_ireport_edge:

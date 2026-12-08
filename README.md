@@ -3,7 +3,8 @@
 This repository contains an end-to-end verified LLVM implementation of **Pruned Report-and-Run** (PR&R), the
 all-pairs shortest paths algorithm of Kawarabayashi, Kohara and Masuda
 ([arXiv:2612.10885](https://arxiv.org/abs/2612.10885)). It runs in `O(n(n+m))` time on a directed graph with
-non-negative integer weights.
+non-negative weights. The algorithm is verified for an arbitrary ordered weight type (naturals, integers,
+rationals, reals, …). The generated LLVM code is the 64-bit integer instance of it.
 
 The proof is checked in Isabelle2026 with
 [Isabelle/LLVM with Time](https://github.com/oToToT/isabelle_llvm_time). The final theorem is a Hoare triple
@@ -28,7 +29,7 @@ theorem (in prr_csr) prr_impl_correct:
   * The size bounds are that the memory size `24 + 13n² + 5n + 3m` and `(n+1) · max weight` are both below
     `2^62`.
 * **Result.** `δ s t` is the lexicographically smallest pair (distance, number of edges) over all paths from
-  `s` to `t`, or `None` if `t` is unreachable (`thys/PRR_Graph.thy`).
+  `s` to `t`, or `None` if `t` is unreachable (`thys/generic/PRR_Graph.thy`).
   * The returned array `mem` stores it as follows: `mem[22 + s·n + t]` is the distance and
     `mem[22 + n² + s·n + t]` is the number of edges plus one, with `0` meaning unreachable. This is the
     definition `apsp_out`.
@@ -50,6 +51,7 @@ Requirements:
 ```sh
 make LLVM_TIME=/path/to/isabelle_llvm_time   # check all proofs, regenerate code/prr.ll, compile, run
 make proof                                     # only check the proofs (regenerates code/prr.ll)
+make generic                                   # only the weight-generic theories (needs only Isabelle/HOL)
 make run                                       # compile code/prr.ll with the C driver and run the example
 make test                                      # random graphs, compared with a Dijkstra reference
 ```
@@ -74,8 +76,9 @@ calls `prr_apsp` and prints the result.
 
 | File | Contents |
 |---|---|
-| `thys/PRR_Graph.thy` | Distance pairs `δ`, the selected shortest-path tree (`pred`, `succ`), suffix and pruning lemmas |
-| `thys/PRR_Abstract.thy` | PR&R as a state machine on an abstract state, its invariants (correctness), the potential `Φ` (running time), `final_correct` |
+| `thys/generic/PRR_Graph.thy` | The class `weight`; distance pairs `δ`, the selected shortest-path tree (`pred`, `succ`), suffix and pruning lemmas |
+| `thys/generic/PRR_Abstract.thy` | PR&R as a state machine on an abstract state, its invariants (correctness), the potential `Φ` (running time), `final_correct` |
+| `thys/generic/PRR_Algorithm.thy` | The whole algorithm as one function counting its weight operations; `prr_correct`, `prr_weight_ops` for every weight type |
 | `thys/PRR_State.thy` | The memory layout: one array of 64-bit words, the abstraction `alpha` and the well-formedness `wf` |
 | `thys/impl/base/PRR_Impl_Base.thy` | Cost bundle `Uc`, memory access, linked lists (stack `H`, lists `C`), reading and writing the abstract fields |
 | `thys/impl/base/PRR_Impl_Steps.thy` | The elementary steps (`relax`, `offer`, …) as NREST programs and their LLVM refinement; a while rule with a potential |
@@ -88,14 +91,62 @@ calls `prr_apsp` and prints the result.
 | `model/prr_model.py` | Executable model used to test the invariants and the potential before the proof |
 
 Each phase of the algorithm is specified with the cost `K + ψ(before) − ψ(after)`, where `ψ` is a weighted
-sum of the potential functions in `PRR_Abstract.thy`. The costs telescope over the run, so the total is
+sum of the potential functions in `thys/generic/PRR_Abstract.thy`. The costs telescope over the run, so the total is
 bounded by the initial potential plus `O(n(n+m))` per-round overhead. `ψ` is at most
 `700·n² + 1150·n·m` initially.
 
+## Weight types
+
+The theories in `thys/generic` (session `PRR_Generic`, which needs only Isabelle/HOL) are parametric in
+the weight type `'w`. It belongs to the class
+
+```isabelle
+class weight = linordered_cancel_ab_semigroup_add + comm_monoid_add
+```
+
+which means a linear order with `0` and an addition that is associative, commutative, cancellative and
+monotone. The edge weights must be non-negative. `nat`, `int`, `rat` and `real` are instances.
+
+* **No hidden machine assumptions.** In the generic theories a weight is a value of a type variable, so the
+  proof can use only `0`, `+`, `≤`, `<` and `=` on weights, plus the class laws. It cannot use bit tricks,
+  bounded magnitude, integrality or word-RAM operations such as indexing by a weight. HOL's type system
+  checks this, not inspection.
+* **Whole-algorithm theorem.** `PRR_Algorithm.thy` defines the complete algorithm `prr` as a function.
+  It is instrumented with two counters, one for weight additions and one for key comparisons (a key
+  comparison uses at most two weight comparisons). For every weight type:
+
+  ```isabelle
+  theorem (in prr_algo) prr_correct:
+    "v < n ⟹ sD (fst prr) v z = δ v z"
+    "v < n ⟹ reachable v z ⟹ z ≠ v ⟹ sP (fst prr) v z = pred v z"
+  theorem (in prr_algo) prr_weight_ops:
+    "fst (snd prr) ≤ n * (n + m)"                      (* weight additions *)
+    "snd (snd prr) ≤ 2 * n * (n + m) + 2 * n * m"      (* key comparisons *)
+  ```
+
+  So PR&R is an `O(n(n+m))` algorithm in the comparison-addition model, for example with real weights
+  on a real RAM. `corollary prr_real` states the real instance explicitly.
+* **The compiled code.** The LLVM program implements the same elementary steps (`relax`, `offer`,
+  `settle`, …). Its proof (sessions `PRR_Math` … `PRR`) uses the `nat` instance of the generic theory, with
+  weights stored as 64-bit words. The bounds in `prr_csr` make sure that no sum overflows. The final
+  triple `prr_impl_correct` is therefore the generic correctness theorem specialised to 64-bit integers.
+  Its cost bound counts every LLVM instruction, including address arithmetic.
+* **Other machine types.** Another exact type would be a new instance of the same generic theory, for
+  example 32-bit integers, fixed-point numbers, or exact rationals (with a big-number library). Getting
+  code for it means changing the layout in `PRR_State.thy` to store weights of that type. The algorithmic
+  proof does not change.
+* **Floating point is not an instance.** IEEE addition rounds, so it is not associative and not
+  cancellative. The proof of PR&R depends on the suffix property of shortest paths (a sub-path of a
+  selected shortest path is itself selected), and the proof uses cancellation and associativity to compare
+  sums formed in different orders. With rounding, the computed length of a path depends on the order of
+  the additions, so the suffix property, and with it the justification for pruning, no longer holds.
+  The theorem says nothing about such inputs. Doubles that hold integers below `2^53` are exact, so that
+  case is the integer instance.
+
 ## Scope
 
-* Weights are non-negative integers (64-bit). Negative weights (Section 4.2 of the paper) are out of
-  scope.
+* Weights are non-negative. Negative weights (Section 4.2 of the paper, reweighting with potentials) are
+  out of scope.
 * The result is the matrix of distance pairs. Internally the algorithm also maintains the predecessor
   matrix `P`; its correctness is proved in `final_correct` but not stated in the final triple.
 * The trusted base is the Isabelle kernel, the Isabelle/LLVM code generator (shallow embedding to LLVM

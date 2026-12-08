@@ -1,12 +1,13 @@
 section \<open>Graphs, Distance Pairs and the Selected Shortest-Path Tree\<close>
 theory PRR_Graph
-  imports Main "HOL-Library.Product_Lexorder"
+  imports Complex_Main "HOL-Library.Product_Lexorder"
 begin
 
 text \<open>
   This theory formalizes Section 2 (Notation) of
   Kawarabayashi, Kohara, Masuda: \<^emph>\<open>Pruned Report-and-Run\<close> (arXiv:2612.10885),
-  for non-negative integer edge weights.
+  for non-negative edge weights from any linearly ordered cancellative
+  commutative monoid (class \<open>weight\<close> below).
 
   Distance pairs \<open>\<delta>(s,v) = (dist(s,v), hop(s,v))\<close> are compared lexicographically.
   Instead of the paper's ``lexicographically minimal reversed vertex sequence''
@@ -14,13 +15,41 @@ text \<open>
   \<open>pred s v\<close> (minimal predecessor id among all optimal last edges); this is
   exactly the path that the paper's tie-breaking selects.\<close>
 
+subsection \<open>Weights\<close>
+
+text \<open>Edge weights live in an arbitrary linearly ordered, cancellative,
+  commutative monoid. The algorithm and its correctness proof use only
+  \<open>0\<close>, \<open>+\<close> and \<open>\<le>\<close>/\<open><\<close> on weights (HOL's type system enforces this: no
+  other operation is available on a type variable of this class), together
+  with non-negativity of the edge weights (a locale assumption below).
+  Instances include \<^typ>\<open>nat\<close>, \<^typ>\<open>int\<close>, \<^typ>\<open>rat\<close> and \<^typ>\<open>real\<close>.
+  IEEE floating point is \<^emph>\<open>not\<close> an instance: rounded addition is neither
+  associative nor cancellative.\<close>
+
+class weight = linordered_cancel_ab_semigroup_add + comm_monoid_add
+
+subclass (in weight) ordered_cancel_comm_monoid_add ..
+subclass (in weight) ordered_ab_semigroup_monoid_add_imp_le ..
+
+lemma w_le_add: "0 \<le> (b::'w::weight) \<Longrightarrow> a \<le> a + b"
+  using add_left_mono[of 0 b a] by simp
+
+lemma w_lt_add: "0 < (b::'w::weight) \<Longrightarrow> a < a + b"
+  using add_strict_left_mono[of 0 b a] by simp
+
+instance nat :: weight ..
+instance int :: weight ..
+instance rat :: weight ..
+instance real :: weight ..
+
 subsection \<open>Distance pairs\<close>
 
 declare split_paired_All[simp del] split_paired_Ex[simp del]
 
-type_synonym dp = "nat \<times> nat"
+text \<open>A distance pair \<open>(dist, hops)\<close>.\<close>
+type_synonym 'w dp = "'w \<times> nat"
 
-definition dpadd :: "dp \<Rightarrow> dp \<Rightarrow> dp" (infixl \<open>\<oplus>\<close> 65) where
+definition dpadd :: "'w::weight dp \<Rightarrow> 'w dp \<Rightarrow> 'w dp" (infixl \<open>\<oplus>\<close> 65) where
   "a \<oplus> b = (fst a + fst b, snd a + snd b)"
 
 lemma dpadd_simps[simp]: "(a,b) \<oplus> (c,d) = (a+c, b+d)"
@@ -30,10 +59,10 @@ lemma dpadd_0[simp]: "(0,0) \<oplus> a = a" "a \<oplus> (0,0) = a"
   by (cases a; simp)+
 
 lemma dpadd_assoc: "a \<oplus> b \<oplus> c = a \<oplus> (b \<oplus> c)"
-  by (cases a; cases b; cases c; simp)
+  by (cases a; cases b; cases c; simp add: add.assoc)
 
 lemma dpadd_comm: "a \<oplus> b = b \<oplus> a"
-  by (cases a; cases b; simp)
+  by (cases a; cases b; simp add: add.commute)
 
 lemma dpadd_mono: "a \<le> b \<Longrightarrow> a \<oplus> c \<le> b \<oplus> c"
   by (cases a; cases b; cases c; auto simp: less_eq_prod_def less_prod_def)
@@ -59,20 +88,21 @@ lemma dpadd_le_cancel[simp]: "c \<oplus> a \<le> c \<oplus> b \<longleftrightarr
 lemma dpadd_less_cancel[simp]: "c \<oplus> a < c \<oplus> b \<longleftrightarrow> a < b"
   by (cases a; cases b; cases c; auto simp: less_eq_prod_def less_prod_def)
 
-lemma dpadd_le_self: "a \<le> a \<oplus> b"
-  by (cases a; cases b; auto simp: less_eq_prod_def less_prod_def)
+lemma dpadd_le_self: "0 \<le> fst b \<Longrightarrow> a \<le> a \<oplus> b"
+  by (cases a; cases b; auto simp: less_eq_prod_def less_prod_def le_less)
 
-lemma dpadd_less_self: "snd b > 0 \<Longrightarrow> a < a \<oplus> b"
-  by (cases a; cases b; auto simp: less_eq_prod_def less_prod_def)
+lemma dpadd_less_self: "0 \<le> fst b \<Longrightarrow> snd b > 0 \<Longrightarrow> a < a \<oplus> b"
+  by (cases a; cases b; auto simp: less_eq_prod_def less_prod_def le_less)
 
-lemma dp_ge0[simp]: "(0,0) \<le> (a::dp)"
-  by (cases a; auto simp: less_eq_prod_def less_prod_def)
+lemma dp_ge0_iff: "(0,0) \<le> (a::'w::weight dp) \<longleftrightarrow> 0 \<le> fst a"
+  by (cases a; auto simp: less_eq_prod_def less_prod_def le_less)
 
 subsection \<open>Graphs\<close>
 
 locale prr_graph =
-  fixes n :: nat and E :: "(nat \<times> nat) set" and w :: "nat \<Rightarrow> nat \<Rightarrow> nat"
+  fixes n :: nat and E :: "(nat \<times> nat) set" and w :: "nat \<Rightarrow> nat \<Rightarrow> 'w::weight"
   assumes E_sub: "E \<subseteq> {..<n} \<times> {..<n}"
+    and w_nonneg: "(x,t) \<in> E \<Longrightarrow> 0 \<le> w x t"
 begin
 
 abbreviation "V \<equiv> {..<n}"
@@ -86,8 +116,10 @@ definition "edp x t = (w x t, 1::nat)"
 
 lemma edp_snd[simp]: "snd (edp x t) = 1" by (simp add: edp_def)
 
+lemma snd_dpadd_edp[simp]: "snd (a \<oplus> edp x t) = Suc (snd a)" by (simp add: edp_def dpadd_def)
+
 text \<open>\<open>reach s v d\<close>: there is a walk from \<open>s\<close> to \<open>v\<close> of total distance pair \<open>d\<close>.\<close>
-inductive reach :: "nat \<Rightarrow> nat \<Rightarrow> dp \<Rightarrow> bool" for s where
+inductive reach :: "nat \<Rightarrow> nat \<Rightarrow> 'w dp \<Rightarrow> bool" for s where
   refl: "reach s s (0,0)"
 | step: "reach s x d \<Longrightarrow> (x,t)\<in>E \<Longrightarrow> reach s t (d \<oplus> edp x t)"
 
@@ -108,9 +140,109 @@ lemma reach_V: "reach s v d \<Longrightarrow> v = s \<or> v < n"
 lemma reach_hop_pos: "reach s v d \<Longrightarrow> v \<noteq> s \<Longrightarrow> snd d > 0"
   by (induction rule: reach.induct) (auto simp: dpadd_def)
 
+lemma edp_nonneg: "(x,t)\<in>E \<Longrightarrow> 0 \<le> fst (edp x t)"
+  by (simp add: edp_def w_nonneg)
+
+lemma reach_nonneg: "reach s v d \<Longrightarrow> 0 \<le> fst d"
+  by (induction rule: reach.induct) (auto simp: edp_def dest!: w_nonneg intro: add_nonneg_nonneg)
+
+subsubsection \<open>Existence of minimal walks\<close>
+
+text \<open>Over \<^typ>\<open>nat\<close> the minimum of the reachable distance pairs could be
+  taken with \<open>LEAST\<close>; for a general (e.g.\ dense) weight type we show that
+  every walk can be shortcut to a simple one that is no longer, and that
+  there are only finitely many distance pairs of bounded hop count.\<close>
+
+text \<open>Simple walks, as reversed vertex lists (current end first).\<close>
+inductive swalk :: "nat \<Rightarrow> nat list \<Rightarrow> 'w dp \<Rightarrow> bool" for s where
+  sw_refl: "swalk s [s] (0,0)"
+| sw_step: "swalk s (x#p) d \<Longrightarrow> (x,t)\<in>E \<Longrightarrow> t \<notin> set (x#p) \<Longrightarrow> swalk s (t#x#p) (d \<oplus> edp x t)"
+
+lemma swalk_props: "swalk s p d \<Longrightarrow>
+    p \<noteq> [] \<and> reach s (hd p) d \<and> distinct p \<and> length p = Suc (snd d) \<and> set p \<subseteq> insert s V"
+  by (induction rule: swalk.induct) (auto intro: reach.intros dest: E_V)
+
+lemma swalk_cut: "swalk s p d \<Longrightarrow> t \<in> set p \<Longrightarrow> \<exists>p' d'. swalk s p' d' \<and> hd p' = t \<and> d' \<le> d"
+proof (induction rule: swalk.induct)
+  case sw_refl then show ?case by (auto intro!: exI[of _ "[s]"] swalk.intros)
+next
+  case (sw_step x p d t')
+  show ?case
+  proof (cases "t = t'")
+    case True then show ?thesis using swalk.sw_step[OF sw_step.hyps] by fastforce
+  next
+    case False
+    then obtain p' d' where "swalk s p' d'" "hd p' = t" "d' \<le> d"
+      using sw_step by auto
+    moreover have "d \<le> d \<oplus> edp x t'" using edp_nonneg[OF sw_step.hyps(2)] by (rule dpadd_le_self)
+    ultimately show ?thesis by (blast intro: order_trans)
+  qed
+qed
+
+lemma reach_swalk: "reach s v d \<Longrightarrow> \<exists>p d'. swalk s p d' \<and> hd p = v \<and> d' \<le> d"
+proof (induction rule: reach.induct)
+  case refl then show ?case by (auto intro!: exI[of _ "[s]"] swalk.intros)
+next
+  case (step x d t)
+  then obtain p d' where P: "swalk s p d'" "hd p = x" "d' \<le> d" by blast
+  then obtain p0 where p: "p = x # p0" using swalk_props[OF P(1)] by (cases p) auto
+  have le: "d \<le> d \<oplus> edp x t" using edp_nonneg[OF step.hyps(2)] by (rule dpadd_le_self)
+  show ?case
+  proof (cases "t \<in> set p")
+    case True
+    then show ?thesis using swalk_cut[OF P(1) True] P(3) le by (blast intro: order_trans)
+  next
+    case False
+    then have "swalk s (t#p) (d' \<oplus> edp x t)" using P(1) step.hyps(2) p by (auto intro: swalk.intros)
+    then show ?thesis using dpadd_mono[OF P(3)] by fastforce
+  qed
+qed
+
+lemma reach_short: "reach s v d \<Longrightarrow> \<exists>d'. reach s v d' \<and> d' \<le> d \<and> snd d' \<le> n"
+proof -
+  assume "reach s v d"
+  then obtain p d' where P: "swalk s p d'" "hd p = v" "d' \<le> d" using reach_swalk by blast
+  note SP = swalk_props[OF P(1)]
+  have "length p \<le> card (insert s V)"
+    using SP distinct_card[of p] card_mono[of "insert s V" "set p"] by auto
+  also have "\<dots> \<le> Suc n" using card_insert_le_m1[of "Suc n" V s] by simp
+  finally show ?thesis using SP P by auto
+qed
+
+lemma finite_reach_hops: "finite {d. reach s v d \<and> snd d = k}"
+proof (induction k arbitrary: v)
+  case 0
+  have "{d. reach s v d \<and> snd d = 0} \<subseteq> {(0,0)}"
+    by (auto elim: reach.cases simp: dpadd_def)
+  then show ?case by (rule finite_subset) simp
+next
+  case (Suc k)
+  have "{d. reach s v d \<and> snd d = Suc k} \<subseteq>
+      (\<Union>e\<in>E. (\<lambda>d. d \<oplus> edp (fst e) (snd e)) ` {d. reach s (fst e) d \<and> snd d = k})"
+  proof
+    fix d assume "d \<in> {d. reach s v d \<and> snd d = Suc k}"
+    then have R: "reach s v d" "snd d = Suc k" by auto
+    from R(1) show "d \<in> (\<Union>e\<in>E. (\<lambda>d. d \<oplus> edp (fst e) (snd e)) ` {d. reach s (fst e) d \<and> snd d = k})"
+    proof (cases rule: reach.cases)
+      case refl then show ?thesis using R(2) by simp
+    next
+      case (step x d0)
+      then have "snd d0 = k" using R(2) by simp
+      then show ?thesis using step by (intro UN_I[of "(x,v)"] image_eqI[of _ _ d0]) auto
+    qed
+  qed
+  then show ?case by (rule finite_subset) (auto intro: Suc.IH)
+qed
+
+lemma finite_reach_short: "finite {d. reach s v d \<and> snd d \<le> k}"
+proof -
+  have "{d. reach s v d \<and> snd d \<le> k} = (\<Union>j\<le>k. {d. reach s v d \<and> snd d = j})" by auto
+  then show ?thesis using finite_reach_hops by simp
+qed
+
 text \<open>The distance pair \<open>\<delta>(s,v)\<close>; \<open>None\<close> encodes \<open>\<infinity>\<close> (unreachable).\<close>
-definition delta :: "nat \<Rightarrow> nat \<Rightarrow> dp option" (\<open>\<delta>\<close>) where
-  "\<delta> s v = (if \<exists>d. reach s v d then Some (LEAST d. reach s v d) else None)"
+definition delta :: "nat \<Rightarrow> nat \<Rightarrow> 'w dp option" (\<open>\<delta>\<close>) where
+  "\<delta> s v = (if \<exists>d. reach s v d then Some (Min {d. reach s v d \<and> snd d \<le> n}) else None)"
 
 definition "reachable s v \<longleftrightarrow> (\<exists>d. reach s v d)"
 
@@ -121,10 +253,23 @@ lemma reachable_iff: "reachable s v \<longleftrightarrow> \<delta> s v \<noteq> 
   by (auto simp: delta_None_iff)
 
 lemma delta_SomeD: "\<delta> s v = Some d \<Longrightarrow> reach s v d"
-  by (auto simp: delta_def split: if_splits intro: LeastI)
+proof -
+  assume D: "\<delta> s v = Some d"
+  then obtain d1 where "reach s v d1" by (auto simp: delta_def split: if_splits)
+  then obtain d' where "reach s v d'" "snd d' \<le> n" using reach_short by blast
+  then have "Min {d. reach s v d \<and> snd d \<le> n} \<in> {d. reach s v d \<and> snd d \<le> n}"
+    using finite_reach_short by (intro Min_in) auto
+  then show ?thesis using D by (auto simp: delta_def split: if_splits)
+qed
 
 lemma delta_le: "reach s v d \<Longrightarrow> \<exists>d0. \<delta> s v = Some d0 \<and> d0 \<le> d"
-  by (auto simp: delta_def intro: Least_le)
+proof -
+  assume R: "reach s v d"
+  then obtain d' where d': "reach s v d'" "d' \<le> d" "snd d' \<le> n" using reach_short by blast
+  then have "Min {d. reach s v d \<and> snd d \<le> n} \<le> d'"
+    using finite_reach_short by (intro Min_le) auto
+  then show ?thesis using R d' by (auto simp: delta_def)
+qed
 
 lemma delta_minimal: "\<delta> s v = Some d0 \<Longrightarrow> reach s v d \<Longrightarrow> d0 \<le> d"
   using delta_le by fastforce
@@ -132,11 +277,22 @@ lemma delta_minimal: "\<delta> s v = Some d0 \<Longrightarrow> reach s v d \<Lon
 lemma reachable_delta: "reachable s v \<Longrightarrow> \<exists>d. \<delta> s v = Some d"
   by (auto simp: reachable_def dest: delta_le)
 
+lemma delta_nonneg: "\<delta> s v = Some d \<Longrightarrow> (0,0) \<le> d"
+  using reach_nonneg[OF delta_SomeD] by (simp add: dp_ge0_iff)
+
+lemma delta_pos: "\<delta> s v = Some d \<Longrightarrow> v \<noteq> s \<Longrightarrow> (0,0) < d"
+proof -
+  assume D: "\<delta> s v = Some d" and NE: "v \<noteq> s"
+  have "0 \<le> fst d" "0 < snd d"
+    using reach_nonneg[OF delta_SomeD[OF D]] reach_hop_pos[OF delta_SomeD[OF D] NE] by auto
+  then show ?thesis by (simp add: less_prod_def)
+qed
+
 lemma delta_self[simp]: "\<delta> s s = Some (0,0)"
 proof -
   obtain d0 where "\<delta> s s = Some d0" "d0 \<le> (0,0)"
     using delta_le[OF reach.refl] by blast
-  then show ?thesis using dp_ge0[of d0] by auto
+  then show ?thesis using delta_nonneg[of s s d0] by auto
 qed
 
 lemma reachable_refl[simp]: "reachable s s"
@@ -207,7 +363,7 @@ lemma cand_reachable: "cand s v x \<Longrightarrow> reachable s x \<and> reachab
   by (auto elim!: candD simp: reachable_iff)
 
 lemma cand_less: "cand s v x \<Longrightarrow> the (\<delta> s x) < the (\<delta> s v)"
-  by (auto elim!: candD intro!: dpadd_less_self)
+  by (auto elim!: candD intro!: dpadd_less_self edp_nonneg)
 
 lemma cand_ne: "cand s v x \<Longrightarrow> x \<noteq> v"
   using cand_less by fastforce
@@ -216,7 +372,9 @@ lemma cand_ne_src: "cand s v x \<Longrightarrow> v \<noteq> s"
 proof
   assume "cand s v x" "v = s"
   then have "the (\<delta> s x) < (0,0)" using cand_less by fastforce
-  then show False using dp_ge0 by (meson leD)
+  moreover have "(0,0) \<le> the (\<delta> s x)"
+    using \<open>cand s v x\<close> delta_nonneg by (auto elim!: candD)
+  ultimately show False by simp
 qed
 
 lemma pred_props:
@@ -431,16 +589,16 @@ subsection \<open>Keys\<close>
 
 text \<open>Keys \<open>\<kappa>(s,v) = (\<delta>(s,v), v)\<close>, compared lexicographically, with
   unreachable vertices having key \<open>\<infinity>\<close> (\<open>None\<close>).\<close>
-definition kappa :: "nat \<Rightarrow> nat \<Rightarrow> (dp \<times> nat)" (\<open>\<kappa>\<close>) where
+definition kappa :: "nat \<Rightarrow> nat \<Rightarrow> ('w dp \<times> nat)" (\<open>\<kappa>\<close>) where
   "\<kappa> s v = (the (\<delta> s v), v)"
 
 lemma kappa_inj: "\<kappa> s v = \<kappa> s v' \<Longrightarrow> v = v'"
   by (simp add: kappa_def)
 
-lemma key_less_iff: "((a::dp, x::nat) < (b, y)) \<longleftrightarrow> a < b \<or> (a = b \<and> x < y)"
+lemma key_less_iff: "((a::'w::weight dp, x::nat) < (b, y)) \<longleftrightarrow> a < b \<or> (a = b \<and> x < y)"
   by (auto simp: less_prod_def[of "(a,x)"])
 
-lemma key_le_iff: "((a::dp, x::nat) \<le> (b, y)) \<longleftrightarrow> a < b \<or> (a = b \<and> x \<le> y)"
+lemma key_le_iff: "((a::'w::weight dp, x::nat) \<le> (b, y)) \<longleftrightarrow> a < b \<or> (a = b \<and> x \<le> y)"
   by (auto simp: less_eq_prod_def[of "(a,x)"])
 
 text \<open>Lemma 3, first part, with the vertex id tie-break: if \<open>t\<close> is reached

@@ -19,14 +19,14 @@ text \<open>
     appends; the scan order of \<open>C[x,u]\<close> is irrelevant for the algorithm).
 \<close>
 
-record prr_st =
-  sD :: "nat \<Rightarrow> nat \<Rightarrow> dp option"
+record 'w prr_st =
+  sD :: "nat \<Rightarrow> nat \<Rightarrow> 'w dp option"
   sP :: "nat \<Rightarrow> nat \<Rightarrow> nat"
   sS :: "nat \<Rightarrow> nat \<Rightarrow> nat"
   sset :: "nat \<Rightarrow> nat \<Rightarrow> bool"
   sL :: "nat \<Rightarrow> nat list"
   sH :: "nat \<Rightarrow> nat list"
-  sK :: "nat \<Rightarrow> nat \<Rightarrow> dp"
+  sK :: "nat \<Rightarrow> nat \<Rightarrow> 'w dp"
   sC :: "nat \<Rightarrow> nat \<Rightarrow> nat list"
   sptr :: "nat \<Rightarrow> nat"
   sQ :: "nat list"
@@ -41,14 +41,15 @@ lemma upd2_other[simp]: "a' \<noteq> a \<Longrightarrow> upd2 f a b c a' = f a'"
   by (auto simp: upd2_def)
 
 text \<open>Keys with \<open>None\<close> as \<open>\<infinity>\<close>.\<close>
-definition keylt :: "(dp \<times> nat) option \<Rightarrow> (dp \<times> nat) option \<Rightarrow> bool" where
+definition keylt :: "('w::weight dp \<times> nat) option \<Rightarrow> ('w dp \<times> nat) option \<Rightarrow> bool" where
   "keylt a b = (case a of None \<Rightarrow> False | Some a \<Rightarrow> (case b of None \<Rightarrow> True | Some b \<Rightarrow> a < b))"
 
 lemma keylt_simps[simp]:
   "keylt None c = False" "keylt (Some a) None = True" "keylt (Some a) (Some b) = (a < b)"
   by (auto simp: keylt_def)
 
-locale prr_algo = prr_graph n "set es" w for n :: nat and es :: "(nat \<times> nat) list" and w +
+locale prr_algo = prr_graph n "set es" w
+  for n :: nat and es :: "(nat \<times> nat) list" and w :: "nat \<Rightarrow> nat \<Rightarrow> 'w::weight" +
   assumes es_distinct: "distinct es"
 begin
 
@@ -70,7 +71,7 @@ lemma es_nth_E: "e < m \<Longrightarrow> es ! e \<in> set es" by simp
 subsection \<open>Elementary steps\<close>
 
 text \<open>\<open>Relax(s,x,t)\<close> with tie-breaking on the predecessor id (Algorithm 3).\<close>
-definition relax :: "nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> prr_st \<Rightarrow> prr_st" where
+definition relax :: "nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> 'w prr_st \<Rightarrow> 'w prr_st" where
   "relax s x t st = (if sset st s t then st else
      (let d = the (sD st s x) \<oplus> edp x t in
       if sD st s t = None \<or> (d, x) < (the (sD st s t), sP st s t) then
@@ -80,24 +81,24 @@ definition relax :: "nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> prr_s
 
 text \<open>\<open>Settle(s,x)\<close>: mark, append to \<open>L[s]\<close> and \<open>C[x,S[s,x]]\<close>, relax all
   outgoing edges, then pop settled entries from the top of \<open>H[s]\<close>.\<close>
-definition settle_mark :: "nat \<Rightarrow> nat \<Rightarrow> prr_st \<Rightarrow> prr_st" where
+definition settle_mark :: "nat \<Rightarrow> nat \<Rightarrow> 'w prr_st \<Rightarrow> 'w prr_st" where
   "settle_mark s x st = st\<lparr>sset := upd2 (sset st) s x True, sL := (sL st)(s := sL st s @ [x]),
      sC := (if s \<noteq> x then upd2 (sC st) x (sS st s x) (s # sC st x (sS st s x)) else sC st)\<rparr>"
 
-definition relax_all :: "nat \<Rightarrow> nat \<Rightarrow> prr_st \<Rightarrow> prr_st" where
+definition relax_all :: "nat \<Rightarrow> nat \<Rightarrow> 'w prr_st \<Rightarrow> 'w prr_st" where
   "relax_all s x st = fold (relax s x) (out x) st"
 
-definition pop_settled :: "nat \<Rightarrow> prr_st \<Rightarrow> prr_st" where
+definition pop_settled :: "nat \<Rightarrow> 'w prr_st \<Rightarrow> 'w prr_st" where
   "pop_settled s st = st\<lparr>sH := (sH st)(s := dropWhile (sset st s) (sH st s))\<rparr>"
 
-definition settle :: "nat \<Rightarrow> nat \<Rightarrow> prr_st \<Rightarrow> prr_st" where
+definition settle :: "nat \<Rightarrow> nat \<Rightarrow> 'w prr_st \<Rightarrow> 'w prr_st" where
   "settle s x st = pop_settled s (relax_all s x (settle_mark s x st))"
 
-definition topkey :: "prr_st \<Rightarrow> nat \<Rightarrow> (dp \<times> nat) option" where
+definition topkey :: "'w prr_st \<Rightarrow> nat \<Rightarrow> ('w dp \<times> nat) option" where
   "topkey st s = (case sH st s of [] \<Rightarrow> None | v # _ \<Rightarrow> Some (sK st s v, v))"
 
 text \<open>\<open>Offer[Q](s,t)\<close> with the deletable stack (Algorithm 3).\<close>
-definition offer :: "nat \<Rightarrow> nat \<Rightarrow> prr_st \<Rightarrow> prr_st" where
+definition offer :: "nat \<Rightarrow> nat \<Rightarrow> 'w prr_st \<Rightarrow> 'w prr_st" where
   "offer s t st = (if sset st s t then st else
      (case sD st s t of None \<Rightarrow> st | Some d \<Rightarrow>
         if keylt (Some (d,t)) (topkey st s) then
@@ -108,10 +109,10 @@ definition offer :: "nat \<Rightarrow> nat \<Rightarrow> prr_st \<Rightarrow> pr
 text \<open>Initial Report for edge number \<open>e\<close>: advance the pointer past vertices
   already settled from the source, then offer the next vertex of \<open>L[u]\<close>, or
   the top of \<open>H[u]\<close>.\<close>
-definition skip :: "prr_st \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat" where
+definition skip :: "'w prr_st \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat" where
   "skip st s u p = (LEAST j. p \<le> j \<and> (length (sL st u) \<le> j \<or> \<not> sset st s (sL st u ! j)))"
 
-definition ireport_edge :: "nat \<Rightarrow> prr_st \<Rightarrow> prr_st" where
+definition ireport_edge :: "nat \<Rightarrow> 'w prr_st \<Rightarrow> 'w prr_st" where
   "ireport_edge e st = (let s = fst (es!e); u = snd (es!e);
      p = skip st s u (sptr st e);
      st1 = st\<lparr>sptr := (sptr st)(e := p)\<rparr> in
@@ -119,22 +120,22 @@ definition ireport_edge :: "nat \<Rightarrow> prr_st \<Rightarrow> prr_st" where
      else if sH st u \<noteq> [] then offer s (hd (sH st u)) st1 else st1)"
 
 text \<open>One iteration of Additional Report.\<close>
-definition pop_step :: "prr_st \<Rightarrow> prr_st" where
+definition pop_step :: "'w prr_st \<Rightarrow> 'w prr_st" where
   "pop_step st = (let u = hd (sQ st); st1 = st\<lparr>sQ := tl (sQ st)\<rparr>;
      t = hd (sH st u); x = sP st u t in
      fold (\<lambda>s. offer s t) (sC st x u) st1)"
 
 text \<open>Run phase.\<close>
-definition run_src :: "nat \<Rightarrow> prr_st \<Rightarrow> prr_st" where
+definition run_src :: "nat \<Rightarrow> 'w prr_st \<Rightarrow> 'w prr_st" where
   "run_src s st = (if sH st s \<noteq> [] then settle s (hd (sH st s)) st else st)"
 
 text \<open>Initialization.\<close>
-definition init_st :: prr_st where
+definition init_st :: "'w prr_st" where
   "init_st = \<lparr>sD = (\<lambda>_ _. None), sP = (\<lambda>_ _. 0), sS = (\<lambda>_ _. 0), sset = (\<lambda>_ _. False),
      sL = (\<lambda>_. []), sH = (\<lambda>_. []), sK = (\<lambda>_ _. (0,0)), sC = (\<lambda>_ _. []),
      sptr = (\<lambda>_. 0), sQ = []\<rparr>"
 
-definition init_src :: "nat \<Rightarrow> prr_st \<Rightarrow> prr_st" where
+definition init_src :: "nat \<Rightarrow> 'w prr_st \<Rightarrow> 'w prr_st" where
   "init_src s st = settle s s (st\<lparr>sD := upd2 (sD st) s s (Some (0,0))\<rparr>)"
 
 subsection \<open>Frame lemmas\<close>
@@ -272,10 +273,10 @@ qed
 text \<open>Candidates for the tentative distance of \<open>z\<close> from \<open>v\<close>: relaxations of
   edges \<open>(x,z)\<close> out of settled vertices \<open>x\<close>, compared together with the
   predecessor id (the tie-breaking rule of \<open>Relax\<close>).\<close>
-definition rcands :: "nat list \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> (dp \<times> nat) set" where
+definition rcands :: "nat list \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> ('w dp \<times> nat) set" where
   "rcands Lv v z = {(the (\<delta> v x) \<oplus> edp x z, x) | x. x \<in> set Lv \<and> (x,z) \<in> set es}"
 
-definition rmin :: "nat list \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> (dp \<times> nat) option" where
+definition rmin :: "nat list \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> ('w dp \<times> nat) option" where
   "rmin Lv v z = (if rcands Lv v z = {} then None else Some (Min (rcands Lv v z)))"
 
 lemma finite_rcands[simp, intro!]: "finite (rcands Lv v z)"
@@ -331,37 +332,37 @@ qed
 
 subsubsection \<open>The invariant at the start of each round\<close>
 
-definition inv_L :: "nat \<Rightarrow> prr_st \<Rightarrow> nat \<Rightarrow> bool" where
+definition inv_L :: "nat \<Rightarrow> 'w prr_st \<Rightarrow> nat \<Rightarrow> bool" where
   "inv_L k st v \<longleftrightarrow> distinct (sL st v) \<and> sorted_wrt (\<lambda>a b. \<kappa> v a < \<kappa> v b) (sL st v)
     \<and> set (sL st v) \<subseteq> reachset v \<and> length (sL st v) = min k (card (reachset v))
     \<and> (\<forall>y\<in>set (sL st v). \<forall>z. reachable v z \<and> \<kappa> v z < \<kappa> v y \<longrightarrow> z \<in> set (sL st v))
     \<and> (\<forall>z. sset st v z \<longleftrightarrow> z \<in> set (sL st v))"
 
-definition inv_DS :: "prr_st \<Rightarrow> nat \<Rightarrow> bool" where
+definition inv_DS :: "'w prr_st \<Rightarrow> nat \<Rightarrow> bool" where
   "inv_DS st v \<longleftrightarrow>
     (\<forall>z\<in>set (sL st v). sD st v z = \<delta> v z \<and> (z \<noteq> v \<longrightarrow> sP st v z = pred v z \<and> sS st v z = succ v z))
   \<and> (\<forall>z. z \<notin> set (sL st v) \<longrightarrow> sD st v z = map_option fst (rmin (sL st v) v z)
         \<and> (rmin (sL st v) v z \<noteq> None \<longrightarrow> sP st v z = snd (the (rmin (sL st v) v z))
               \<and> sS st v z = (if sP st v z = v then z else succ v (sP st v z))))"
 
-definition inv_H :: "prr_st \<Rightarrow> nat \<Rightarrow> bool" where
+definition inv_H :: "'w prr_st \<Rightarrow> nat \<Rightarrow> bool" where
   "inv_H st v \<longleftrightarrow> distinct (sH st v)
     \<and> sorted_wrt (\<lambda>a b. (sK st v a, a) < (sK st v b, b)) (sH st v)
     \<and> (\<forall>z\<in>set (sH st v). z < n \<and> (\<not> sset st v z \<longrightarrow> sD st v z \<noteq> None \<and> the (sD st v z) \<le> sK st v z))
     \<and> (sH st v \<noteq> [] \<longrightarrow> \<not> sset st v (hd (sH st v)))"
 
-definition inv_C :: "prr_st \<Rightarrow> bool" where
+definition inv_C :: "'w prr_st \<Rightarrow> bool" where
   "inv_C st \<longleftrightarrow> (\<forall>x u. distinct (sC st x u)
      \<and> set (sC st x u) = {s. s < n \<and> s \<noteq> x \<and> x \<in> set (sL st s) \<and> succ s x = u})"
 
-definition inv_ptr :: "prr_st \<Rightarrow> bool" where
+definition inv_ptr :: "'w prr_st \<Rightarrow> bool" where
   "inv_ptr st \<longleftrightarrow> (\<forall>e<m. sptr st e \<le> length (sL st (snd (es!e)))
      \<and> (\<forall>j<sptr st e. sset st (fst (es!e)) (sL st (snd (es!e)) ! j)))"
 
-definition inv_out :: "prr_st \<Rightarrow> bool" where
+definition inv_out :: "'w prr_st \<Rightarrow> bool" where
   "inv_out st \<longleftrightarrow> (\<forall>v\<ge>n. sL st v = [] \<and> sH st v = [] \<and> (\<forall>z. \<not> sset st v z))"
 
-definition inv_round :: "nat \<Rightarrow> prr_st \<Rightarrow> bool" where
+definition inv_round :: "nat \<Rightarrow> 'w prr_st \<Rightarrow> bool" where
   "inv_round k st \<longleftrightarrow> (\<forall>v<n. inv_L k st v \<and> inv_DS st v \<and> inv_H st v)
      \<and> inv_C st \<and> inv_ptr st \<and> inv_out st \<and> sQ st = []"
 
@@ -386,8 +387,7 @@ proof -
     case False
     have "reachable v y" using y assms(1) by (auto simp: inv_L_def)
     then obtain d where d: "\<delta> v y = Some d" using reachable_delta by blast
-    have "snd d > 0" using delta_hop_pos[OF d False] .
-    then have "(0::nat,0::nat) < d" by (cases d) (auto simp: less_prod_def)
+    have "(0,0) < d" using delta_pos[OF d False] .
     then have "\<kappa> v v < \<kappa> v y" using d by (simp add: kappa_def key_less_iff)
     then show ?thesis using assms(1) y by (auto simp: inv_L_def)
   qed
@@ -539,26 +539,26 @@ qed
 
 subsection \<open>The Report phase\<close>
 
-definition inv_Q :: "prr_st \<Rightarrow> bool" where
+definition inv_Q :: "'w prr_st \<Rightarrow> bool" where
   "inv_Q st \<longleftrightarrow> distinct (sQ st) \<and> (\<forall>u\<in>set (sQ st). u < n \<and> sH st u \<noteq> []
      \<and> sD st u (hd (sH st u)) = Some (sK st u (hd (sH st u))))"
 
 text \<open>\<open>v\<close> is \<^emph>\<open>good\<close> when the top of \<open>H[v]\<close> is at most \<open>\<kappa>*_v\<close>.\<close>
-definition good :: "prr_st \<Rightarrow> nat \<Rightarrow> bool" where
+definition good :: "'w prr_st \<Rightarrow> nat \<Rightarrow> bool" where
   "good st v \<longleftrightarrow> (case topkey st v of None \<Rightarrow> False | Some k \<Rightarrow> k \<le> \<kappa> v (tgt st v))"
 
 text \<open>The obligation of source \<open>v\<close> once its edge \<open>(v,u)\<close>, \<open>u = succ v t\<close>, has been
   processed by Initial Report (this replaces the backward induction along
   \<open>\<pi>(s,t)\<close> in the proofs of Lemmas 4 and 7).\<close>
-definition oblig :: "prr_st \<Rightarrow> nat \<Rightarrow> bool" where
+definition oblig :: "'w prr_st \<Rightarrow> nat \<Rightarrow> bool" where
   "oblig st v \<longleftrightarrow> (let t = tgt st v; u = succ v t in
      (t \<in> set (sL st u) \<longrightarrow> good st v)
      \<and> (t \<notin> set (sL st u) \<longrightarrow> good st v \<or> \<not> good st u \<or> u \<in> set (sQ st)))"
 
-definition inv_IR :: "nat \<Rightarrow> prr_st \<Rightarrow> bool" where
+definition inv_IR :: "nat \<Rightarrow> 'w prr_st \<Rightarrow> bool" where
   "inv_IR j st \<longleftrightarrow> (\<forall>e<j. \<forall>v<n. unset st v \<noteq> {} \<longrightarrow> es!e = (v, succ v (tgt st v)) \<longrightarrow> oblig st v)"
 
-definition inv_rep :: "nat \<Rightarrow> nat \<Rightarrow> prr_st \<Rightarrow> bool" where
+definition inv_rep :: "nat \<Rightarrow> nat \<Rightarrow> 'w prr_st \<Rightarrow> bool" where
   "inv_rep k j st \<longleftrightarrow> (\<forall>v<n. inv_L k st v \<and> inv_DS st v \<and> inv_H st v)
      \<and> inv_C st \<and> inv_ptr st \<and> inv_out st \<and> inv_Q st \<and> inv_IR j st"
 
@@ -568,7 +568,7 @@ lemma inv_round_rep: "inv_round k st \<Longrightarrow> inv_rep k 0 st"
 subsubsection \<open>Comparing stack tops\<close>
 
 text \<open>\<open>kle a b\<close>: \<open>a \<le> b\<close> on keys with \<open>None\<close> as \<open>\<infinity>\<close>.\<close>
-definition kle :: "(dp \<times> nat) option \<Rightarrow> (dp \<times> nat) option \<Rightarrow> bool" where
+definition kle :: "('w dp \<times> nat) option \<Rightarrow> ('w dp \<times> nat) option \<Rightarrow> bool" where
   "kle a b = (case b of None \<Rightarrow> True | Some b \<Rightarrow> (case a of None \<Rightarrow> False | Some a \<Rightarrow> a \<le> b))"
 
 lemma kle_refl[simp]: "kle a a" by (cases a) (auto simp: kle_def)
@@ -695,7 +695,7 @@ lemma offer_topkey_le:
 
 text \<open>A sequence of offers only lowers stack tops, only adds to \<open>Q\<close>, and every
   source whose top changed is in \<open>Q\<close> afterwards.\<close>
-definition mono_step :: "prr_st \<Rightarrow> prr_st \<Rightarrow> bool" where
+definition mono_step :: "'w prr_st \<Rightarrow> 'w prr_st \<Rightarrow> bool" where
   "mono_step st st' \<longleftrightarrow> sset st' = sset st \<and> sL st' = sL st \<and> sD st' = sD st \<and> sP st' = sP st
      \<and> sC st' = sC st
      \<and> (\<forall>v. kle (topkey st' v) (topkey st v)) \<and> set (sQ st) \<subseteq> set (sQ st')
@@ -1243,7 +1243,7 @@ proof -
   ultimately show ?thesis by (simp add: out_def distinct_map)
 qed
 
-definition rv :: "prr_st \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> dp option \<times> nat \<times> nat" where
+definition rv :: "'w prr_st \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> 'w dp option \<times> nat \<times> nat" where
   "rv st v x z = (if sset st v z then (sD st v z, sP st v z, sS st v z) else
      (let d = the (sD st v x) \<oplus> edp x z in
       if sD st v z = None \<or> (d, x) < (the (sD st v z), sP st v z)
@@ -1329,7 +1329,7 @@ qed
 
 subsubsection \<open>Rows\<close>
 
-definition row_eq :: "prr_st \<Rightarrow> prr_st \<Rightarrow> nat \<Rightarrow> bool" where
+definition row_eq :: "'w prr_st \<Rightarrow> 'w prr_st \<Rightarrow> nat \<Rightarrow> bool" where
   "row_eq st st' v \<longleftrightarrow> sL st' v = sL st v \<and> sset st' v = sset st v \<and> sD st' v = sD st v
      \<and> sP st' v = sP st v \<and> sS st' v = sS st v \<and> sH st' v = sH st v \<and> sK st' v = sK st v"
 
@@ -1569,7 +1569,7 @@ proof -
   then show ?thesis using assms(1) by (simp add: inv_L_def)
 qed
 
-definition inv_run :: "nat \<Rightarrow> nat \<Rightarrow> prr_st \<Rightarrow> bool" where
+definition inv_run :: "nat \<Rightarrow> nat \<Rightarrow> 'w prr_st \<Rightarrow> bool" where
   "inv_run k i st \<longleftrightarrow> (\<forall>v<n. if v < i then inv_L (Suc k) st v \<and> inv_DS st v \<and> inv_H st v
        else inv_L k st v \<and> inv_DS st v \<and> inv_H st v
          \<and> (unset st v \<noteq> {} \<longrightarrow> sH st v \<noteq> [] \<and> hd (sH st v) = tgt st v)
@@ -1640,7 +1640,7 @@ qed
 
 subsection \<open>Initialization\<close>
 
-definition inv_init :: "nat \<Rightarrow> prr_st \<Rightarrow> bool" where
+definition inv_init :: "nat \<Rightarrow> 'w prr_st \<Rightarrow> bool" where
   "inv_init i st \<longleftrightarrow> (\<forall>v<n. if v < i then inv_L 1 st v \<and> inv_DS st v \<and> inv_H st v
        else sL st v = [] \<and> (\<forall>z. \<not> sset st v z) \<and> sH st v = [] \<and> (\<forall>z. sD st v z = None))
     \<and> (\<forall>x u. sC st x u = []) \<and> (\<forall>e. sptr st e = 0) \<and> inv_out st \<and> sQ st = []"
@@ -1681,8 +1681,8 @@ proof -
         case True then show False using lt by simp
       next
         case False
-        have "snd d > 0" using delta_hop_pos[OF d False] .
-        then show False using lt d by (cases d) (auto simp: less_prod_def)
+        have "(0,0) < d" using delta_pos[OF d False] .
+        then show False using lt d by auto
       qed
     qed
     then show ?thesis using Ls card_reachset_pos[of i]
@@ -1778,22 +1778,22 @@ section \<open>Potentials for the Amortized Running Time\<close>
 text \<open>Lemma 9 of the paper (each pair \<open>(u,e)\<close> triggers at most one scan of
   \<open>C[x,u]\<close>) is captured without ghost state: \<open>avail st u (x,t)\<close> holds while the
   pair \<open>(u,(x,t))\<close> may still trigger a scan; it only ever becomes false.\<close>
-definition avail :: "prr_st \<Rightarrow> nat \<Rightarrow> nat \<times> nat \<Rightarrow> bool" where
+definition avail :: "'w prr_st \<Rightarrow> nat \<Rightarrow> nat \<times> nat \<Rightarrow> bool" where
   "avail st u xt \<longleftrightarrow> (let x = fst xt; t = snd xt; k = (the (\<delta> u x) \<oplus> edp x t, t) in
      \<not> sset st u t \<and> reachable u x \<and>
      (t \<notin> set (sH st u) \<or> k < (sK st u t, t) \<or>
        ((sK st u t, t) = k \<and> u \<in> set (sQ st) \<and> sH st u \<noteq> [] \<and> hd (sH st u) = t)))"
 
-definition Phi_scan :: "prr_st \<Rightarrow> nat" where
+definition Phi_scan :: "'w prr_st \<Rightarrow> nat" where
   "Phi_scan st = (\<Sum>u<n. \<Sum>e<m. if avail st u (es!e) then Suc (length (sC st (fst (es!e)) u)) else 0)"
 
-definition Phi_settle :: "prr_st \<Rightarrow> nat" where
+definition Phi_settle :: "'w prr_st \<Rightarrow> nat" where
   "Phi_settle st = (\<Sum>s<n. \<Sum>x<n. if sset st s x then 0 else Suc (deg x))"
 
-definition Phi_H :: "prr_st \<Rightarrow> nat" where
+definition Phi_H :: "'w prr_st \<Rightarrow> nat" where
   "Phi_H st = (\<Sum>s<n. length (sH st s))"
 
-definition Phi_ptr :: "prr_st \<Rightarrow> nat" where
+definition Phi_ptr :: "'w prr_st \<Rightarrow> nat" where
   "Phi_ptr st = (\<Sum>e<m. n - sptr st e)"
 
 subsection \<open>Auxiliary facts\<close>

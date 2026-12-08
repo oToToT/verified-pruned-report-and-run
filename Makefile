@@ -2,6 +2,7 @@
 #
 #   make           check all proofs, regenerate code/prr.ll, compile and run
 #   make proof     check all proofs (this also regenerates code/prr.ll)
+#   make generic   check only the weight-generic theories (needs only Isabelle/HOL)
 #   make run       compile code/prr.ll with the C driver and run the examples
 #   make test      compare the verified code with Dijkstra on random graphs
 #
@@ -15,7 +16,7 @@ CLANG     ?= clang
 CFLAGS    ?= -O2
 BUILD_OPTS ?= -o threads=4
 
-.PHONY: all proof run test clean
+.PHONY: all proof generic run test clean
 
 all: proof run
 
@@ -25,6 +26,9 @@ llvm_base/thys:
 
 proof: llvm_base/thys
 	$(ISABELLE) build -v $(BUILD_OPTS) -d llvm_base -d thys PRR
+
+generic:
+	$(ISABELLE) build -v $(BUILD_OPTS) -d thys/generic PRR_Generic
 
 code/prr: code/prr.ll code/prr_driver.c code/lib_isabelle_llvm.c
 	$(CLANG) $(CFLAGS) -Wno-override-module -o $@ code/prr.ll code/prr_driver.c code/lib_isabelle_llvm.c

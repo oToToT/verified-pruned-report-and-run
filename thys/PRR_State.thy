@@ -1,12 +1,12 @@
 section \<open>Concrete Memory Layout of PR\&R\<close>
 theory PRR_State
-  imports PRR_Abstract
+  imports "PRR_Generic.PRR_Abstract"
 begin
 
 text \<open>
   The implementation keeps its whole state in a single array of 64-bit words.
   This theory fixes the layout of that array, defines the abstraction function
-  to the abstract state @{typ prr_st}, and proves how the elementary
+  to the abstract state @{typ "nat prr_st"}, and proves how the elementary
   operations of the implementation act on the abstract state.
 \<close>
 
@@ -279,6 +279,12 @@ proof -
   finally show ?thesis using hop_card_aux[OF assms(2) HOL.refl] vn by linarith
 qed
 
+end
+
+text \<open>The implementation uses natural-number weights.\<close>
+locale prr_graph_nat = prr_graph n E w for n E and w :: "nat \<Rightarrow> nat \<Rightarrow> nat"
+begin
+
 lemma dist_le_hop:
   assumes W: "\<And>x t. (x,t) \<in> E \<Longrightarrow> w x t \<le> W"
   shows "reachable s v \<Longrightarrow> hop s v = k \<Longrightarrow> fst (the (\<delta> s v)) \<le> k * W"
@@ -421,6 +427,9 @@ qed
 sublocale prr_algo n es' w'
   by unfold_locales (auto simp: csr_distinct dest: es'_V)
 
+sublocale prr_graph_nat n "set es'" w'
+  by unfold_locales (auto dest: es'_V)
+
 lemma m_eq[simp]: "m = m'" by simp
 
 lemma filter_upt_interval:
@@ -532,7 +541,7 @@ text \<open>Guarded row access, used for the linked lists.\<close>
 definition row :: "nat \<Rightarrow> nat \<Rightarrow> nat list \<Rightarrow> nat \<Rightarrow> nat" where
   "row k s mem = (\<lambda>t. if t < n then G k (s * n + t) mem else 0)"
 
-definition aD :: "nat list \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> dp option" where
+definition aD :: "nat list \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat dp option" where
   "aD mem = (\<lambda>s t. if s < n \<and> t < n \<and> G 1 (s*n+t) mem \<noteq> 0
                 then Some (G 0 (s*n+t) mem, G 1 (s*n+t) mem - 1) else None)"
 definition aP :: "nat list \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat" where
@@ -545,7 +554,7 @@ definition aL :: "nat list \<Rightarrow> nat \<Rightarrow> nat list" where
   "aL mem = (\<lambda>s. if s < n then map (\<lambda>j. G 5 (s*n+j) mem) [0..<min n (G 13 s mem)] else [])"
 definition aH :: "nat list \<Rightarrow> nat \<Rightarrow> nat list" where
   "aH mem = (\<lambda>s. if s < n then walk (row 6 s mem) (G 14 s mem) n else [])"
-definition aK :: "nat list \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> dp" where
+definition aK :: "nat list \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat dp" where
   "aK mem = (\<lambda>s t. if s < n \<and> t < n then (G 9 (s*n+t) mem, G 10 (s*n+t) mem - 1) else (0,0))"
 definition aC :: "nat list \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat list" where
   "aC mem = (\<lambda>x u. if x < n \<and> u < n then walk (row 12 x mem) (G 11 (x*n+u) mem) n else [])"
@@ -554,7 +563,7 @@ definition aptr :: "nat list \<Rightarrow> nat \<Rightarrow> nat" where
 definition aQ :: "nat list \<Rightarrow> nat list" where
   "aQ mem = rev (map (\<lambda>i. G 15 i mem) [0..<min n (G 17 0 mem)])"
 
-definition alpha :: "nat list \<Rightarrow> prr_st" where
+definition alpha :: "nat list \<Rightarrow> nat prr_st" where
   "alpha mem = \<lparr> sD = aD mem, sP = aP mem, sS = aS mem, sset = aset mem, sL = aL mem,
      sH = aH mem, sK = aK mem, sC = aC mem, sptr = aptr mem, sQ = aQ mem \<rparr>"
 
