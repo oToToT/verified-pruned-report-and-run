@@ -11,3 +11,4 @@ session PRR_Generic = HOL +
     PRR_Graph
     PRR_Abstract
     PRR_Algorithm
+    PRR_Johnson

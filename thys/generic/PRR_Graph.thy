@@ -99,18 +99,13 @@ lemma dp_ge0_iff: "(0,0) \<le> (a::'w::weight dp) \<longleftrightarrow> 0 \<le> 
 
 subsection \<open>Graphs\<close>
 
-locale prr_graph =
+text \<open>The definitions are made in a locale without assumptions, so that they
+  also have their intended meaning for graphs with negative weights
+  (theory \<open>PRR_Johnson\<close>). The lemmas below assume non-negative weights.\<close>
+
+locale wgraph =
   fixes n :: nat and E :: "(nat \<times> nat) set" and w :: "nat \<Rightarrow> nat \<Rightarrow> 'w::weight"
-  assumes E_sub: "E \<subseteq> {..<n} \<times> {..<n}"
-    and w_nonneg: "(x,t) \<in> E \<Longrightarrow> 0 \<le> w x t"
 begin
-
-abbreviation "V \<equiv> {..<n}"
-
-lemma E_V: "(x,y)\<in>E \<Longrightarrow> x<n \<and> y<n" using E_sub by auto
-
-lemma finite_E[simp, intro!]: "finite E"
-  using E_sub finite_subset by blast
 
 definition "edp x t = (w x t, 1::nat)"
 
@@ -134,11 +129,44 @@ qed
 lemma reach_edge: "(x,t)\<in>E \<Longrightarrow> reach x t (edp x t)"
   using reach.step[OF reach.refl] by simp
 
+lemma reach_hop_pos: "reach s v d \<Longrightarrow> v \<noteq> s \<Longrightarrow> snd d > 0"
+  by (induction rule: reach.induct) (auto simp: dpadd_def)
+
+text \<open>The distance pair \<open>\<delta>(s,v)\<close>; \<open>None\<close> encodes \<open>\<infinity>\<close> (unreachable).\<close>
+definition delta :: "nat \<Rightarrow> nat \<Rightarrow> 'w dp option" (\<open>\<delta>\<close>) where
+  "\<delta> s v = (if \<exists>d. reach s v d then Some (Min {d. reach s v d \<and> snd d \<le> n}) else None)"
+
+definition "reachable s v \<longleftrightarrow> (\<exists>d. reach s v d)"
+
+text \<open>\<open>cand s v x\<close>: \<open>(x,v)\<close> is the last edge of some optimal (distance pair) walk.\<close>
+definition cand :: "nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> bool" where
+  "cand s v x \<longleftrightarrow> (x,v)\<in>E \<and> (\<exists>a. \<delta> s x = Some a \<and> \<delta> s v = Some (a \<oplus> edp x v))"
+
+definition pred :: "nat \<Rightarrow> nat \<Rightarrow> nat" where
+  "pred s v = (LEAST x. cand s v x)"
+
+end
+
+locale prr_graph = wgraph n E w for n E and w :: "nat \<Rightarrow> nat \<Rightarrow> 'w::weight" +
+  assumes E_sub: "E \<subseteq> {..<n} \<times> {..<n}"
+    and w_nonneg: "(x,t) \<in> E \<Longrightarrow> 0 \<le> w x t"
+begin
+
+abbreviation "V \<equiv> {..<n}"
+
+lemma E_V: "(x,y)\<in>E \<Longrightarrow> x<n \<and> y<n" using E_sub by auto
+
+lemma finite_E[simp, intro!]: "finite E"
+  using E_sub finite_subset by blast
+
+
+
+
+
 lemma reach_V: "reach s v d \<Longrightarrow> v = s \<or> v < n"
   by (induction rule: reach.induct) (auto dest: E_V)
 
-lemma reach_hop_pos: "reach s v d \<Longrightarrow> v \<noteq> s \<Longrightarrow> snd d > 0"
-  by (induction rule: reach.induct) (auto simp: dpadd_def)
+
 
 lemma edp_nonneg: "(x,t)\<in>E \<Longrightarrow> 0 \<le> fst (edp x t)"
   by (simp add: edp_def w_nonneg)
@@ -240,11 +268,7 @@ proof -
   then show ?thesis using finite_reach_hops by simp
 qed
 
-text \<open>The distance pair \<open>\<delta>(s,v)\<close>; \<open>None\<close> encodes \<open>\<infinity>\<close> (unreachable).\<close>
-definition delta :: "nat \<Rightarrow> nat \<Rightarrow> 'w dp option" (\<open>\<delta>\<close>) where
-  "\<delta> s v = (if \<exists>d. reach s v d then Some (Min {d. reach s v d \<and> snd d \<le> n}) else None)"
 
-definition "reachable s v \<longleftrightarrow> (\<exists>d. reach s v d)"
 
 lemma delta_None_iff: "\<delta> s v = None \<longleftrightarrow> \<not>reachable s v"
   by (auto simp: delta_def reachable_def)
@@ -338,12 +362,7 @@ qed
 
 subsection \<open>Selected predecessor and successor\<close>
 
-text \<open>\<open>cand s v x\<close>: \<open>(x,v)\<close> is the last edge of some optimal (distance pair) walk.\<close>
-definition cand :: "nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> bool" where
-  "cand s v x \<longleftrightarrow> (x,v)\<in>E \<and> (\<exists>a. \<delta> s x = Some a \<and> \<delta> s v = Some (a \<oplus> edp x v))"
 
-definition pred :: "nat \<Rightarrow> nat \<Rightarrow> nat" where
-  "pred s v = (LEAST x. cand s v x)"
 
 lemma ex_cand: "reachable s v \<Longrightarrow> v \<noteq> s \<Longrightarrow> \<exists>x. cand s v x"
   using delta_bellman reachable_delta unfolding cand_def by fastforce

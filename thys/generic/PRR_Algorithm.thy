@@ -484,7 +484,7 @@ text \<open>The theorems hold for every weight type of class \<open>weight\<clos
 corollary prr_real:
   fixes w :: "nat \<Rightarrow> nat \<Rightarrow> real"
   assumes "prr_algo n es w" "v < n"
-  shows "sD (fst (prr_algo.prr n es w)) v z = prr_graph.delta n (set es) w v z"
+  shows "sD (fst (prr_algo.prr n es w)) v z = wgraph.delta n (set es) w v z"
     "fst (snd (prr_algo.prr n es w)) \<le> n * (n + length es)"
     "snd (snd (prr_algo.prr n es w)) \<le> 2 * n * (n + length es) + 2 * n * length es"
   using prr_algo.prr_correct(1)[OF assms] prr_algo.prr_weight_ops[OF assms(1)] by auto

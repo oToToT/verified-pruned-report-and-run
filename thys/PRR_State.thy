@@ -175,7 +175,7 @@ definition csr_src :: "nat list \<Rightarrow> nat \<Rightarrow> nat" where
 definition csr_edges :: "nat list \<Rightarrow> nat list \<Rightarrow> (nat \<times> nat) list" where
   "csr_edges off dst = map (\<lambda>j. (csr_src off j, dst ! j)) [0..<length dst]"
 
-definition csr_w :: "nat list \<Rightarrow> nat list \<Rightarrow> nat list \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat" where
+definition csr_w :: "nat list \<Rightarrow> nat list \<Rightarrow> 'a::zero list \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> 'a" where
   "csr_w off dst wt x t = (if (x,t) \<in> set (csr_edges off dst)
      then wt ! (LEAST j. j < length dst \<and> csr_edges off dst ! j = (x,t)) else 0)"
 
