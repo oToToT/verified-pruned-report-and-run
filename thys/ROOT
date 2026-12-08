@@ -1,8 +1,11 @@
 chapter PRR
 
-(* Pure mathematics of Pruned Report-and-Run: graphs, invariants, potential. *)
+(* Pure mathematics of Pruned Report-and-Run: graphs, invariants, potential,
+   and the memory layout of the implementation. *)
 session PRR_Math = HOL +
   options [document = false]
   sessions "HOL-Library"
   theories
     PRR_Graph
+    PRR_Abstract
+    PRR_State

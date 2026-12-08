@@ -1,0 +1,34 @@
+(* The part of Isabelle/LLVM with Time needed for PR&R: the NREST monad with
+   costs, the sepref tool and the array/integer bindings.  The session is
+   built from the unmodified theory files of the Isabelle/LLVM with Time
+   repository, linked as "thys". *)
+session PRR_LLVM_Base in "thys" = HOL +
+  options [document = false, timeout = 0]
+  sessions
+    "HOL-Library"
+    "HOL-Eisbach"
+    Automatic_Refinement
+    Refine_Monadic
+    Refine_Imperative_HOL
+    Separation_Algebra
+    Word_Lib
+    "List-Index"
+  directories
+    basic
+    "basic/kernel"
+    "basic/preproc"
+    ds
+    lib
+    sepref
+    nrest
+    cost
+    "sepref/IICF"
+    "sepref/IICF/Impl"
+    "sepref/IICF/Impl/Heaps"
+    "sepref/IICF/Intf"
+    "sepref/Lib"
+    vcg
+  theories
+    "sepref/Hnr_Primitives_Experiment"
+    "nrest/NREST_Automation"
+    "nrest/Refine_Heuristics"
