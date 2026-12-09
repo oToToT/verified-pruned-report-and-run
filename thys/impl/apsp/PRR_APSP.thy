@@ -68,8 +68,6 @@ lemma sints64_wideI: "-9223372036854775808 \<le> (x::int) \<Longrightarrow> x < 
 text \<open>The floor below which Bellman-Ford reports a negative cycle.\<close>
 abbreviation bellman_ford_floor :: int where "bellman_ford_floor \<equiv> -4611686018427387904"
 
-lemma bellman_ford_floor_eq: "bellman_ford_floor = - (2^62)" by simp
-
 
 subsection \<open>Abstract bounds\<close>
 
@@ -312,9 +310,6 @@ proof (rule ccontr)
   ultimately show False using lt WR_int by linarith
 qed
 
-lemma rounds_ub: "(J.bellman_ford_round ^^ r) (\<lambda>_. 0) v \<le> 0"
-  using J.bellman_ford_le_0_le[OF J.bellman_ford_le_rounds] .
-
 text \<open>A pass that changes nothing reaches a fixpoint.\<close>
 lemma rounds_fixpoint:
   assumes F: "(J.bellman_ford_round ^^ Suc r) (\<lambda>_. 0) = (J.bellman_ford_round ^^ r) (\<lambda>_. 0)" and k: "r \<le> k"
@@ -362,11 +357,6 @@ lemma relax_T:
   shows "list_represents (h[dst ! j := f (csr_source off j) + wt ! j]) (J.bellman_ford_relax (csr_source off j, dst ! j) f)"
   using assms dst_V[OF assms(2)] ww_nth[OF assms(2)]
   by (auto simp: list_represents_def J.bellman_ford_relax_def nth_list_update)
-
-lemma relax_F:
-  assumes "list_represents h f" "j < mm" "\<not> f (csr_source off j) + wt ! j < f (dst ! j)"
-  shows "list_represents h (J.bellman_ford_relax (csr_source off j, dst ! j) f)"
-  using assms ww_nth[OF assms(2)] by (auto simp: list_represents_def J.bellman_ford_relax_def)
 
 lemma bellman_ford_ok_matrix_index: "J.bellman_ford_ok g \<longleftrightarrow> (\<forall>i<mm. g (dst ! i) \<le> g (csr_source off i) + wt ! i)"
 proof

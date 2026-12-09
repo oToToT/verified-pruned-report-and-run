@@ -136,3 +136,27 @@ can overflow a signed 64-bit word, whatever the number of passes. The preconditi
 has to cover the reweighted graph that PR&R sees. Its weights are at most `P + n·N`,
 where `P` is the largest positive weight, so the bound is `(n+1)·(P + n·N) < 2^62`.
 Without negative weights this is `(n+1)·P < 2^62`, the precondition of PR&R itself.
+
+## The Section 6 variants (`thys/variants`)
+
+All three variants run on the abstract state of `PRR_Abstract.thy`, with the
+invariant of PR&R checked row by row (`inv_row`), because sources now settle at
+different speeds.
+
+* **Bulldoze** (`PRR_Bulldoze.thy`). A step advances the pointers of the out-edges of
+  `s`. If an edge is NotFound (`edge_blocked`) the source stops. Otherwise it settles the
+  Found candidate with the least `(D, v)`. `bulldoze_choice_next_target` is the paper's
+  argument that this is the target. The phase and the outer loop are stated for any step
+  that meets `step_spec`, with termination measured by `remaining`. Report runs for the
+  sources `A` with the fewest settled vertices, and its proof needs only `report_set A`.
+* **Double-Pruned** (`PRR_Double_Pruned.thy`). Settle relaxes nothing (`settle_dp`).
+  Report relaxes the edge it reports (`try_dp`, `deliver_dp`), with a cache per edge. A
+  tentative entry need not be the best relaxation from the settled vertices any more, only
+  some relaxation from one (`inv_distance_dp`). This is still an upper bound on the exact
+  key (`distance_dp_lower`). Queued sources keep their stack top equal to `(D, P)`
+  (`inv_queue_dp`), which is why the key includes the predecessor.
+* **Bull+DP** (`PRR_Bulldoze_Double_Pruned.thy`). The Bulldoze step first relaxes the
+  edge behind each Found candidate (`guarded_relax_dp`), without Offer. The edge to the
+  first hop of the target makes the target exact (`guarded_relax_target`), and later
+  relaxations keep it exact (`relax_keeps_exact`). The step then meets the same
+  `step_spec`, so the Bulldoze Phase and the loop are reused unchanged.

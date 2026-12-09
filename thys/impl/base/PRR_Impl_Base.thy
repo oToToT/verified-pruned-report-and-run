@@ -84,12 +84,6 @@ lemma loop_body_UcI:
   subgoal by fact
   done
 
-lemma loop_exit_UcI:
-  assumes "a \<le> b" "Some (each_operation (b - a) + (t' + (t + cost ''call'' 1))) \<le> Qs"
-  shows "Some t' \<le> loop_exit_condition Qs t (a *m one_of_each_operation) (b *m one_of_each_operation)"
-  apply (rule loop_exit_conditionI)
-  using assms by (simp add: costmult_minus_distrib lift_one_of_each_operation)
-
 lemma SPEC_postI: "P v \<Longrightarrow> t \<le> T v \<Longrightarrow> Some t \<le> (if P v then Some (T v) else None)"
   by simp
 
@@ -511,9 +505,6 @@ lemma wfG:
   by (simp_all add: well_formed_memory_def well_formed_graph_def)
 
 lemma PS_range: "well_formed_memory mem \<Longrightarrow> s < n \<Longrightarrow> t < n \<Longrightarrow> alpha_parent mem s t < n \<and> alpha_first_hop mem s t < n"
-  by (simp add: well_formed_memory_def well_formed_parent_first_hop_def alpha_simps)
-
-lemma ptr_range: "well_formed_memory mem \<Longrightarrow> e < m' \<Longrightarrow> alpha_edge_pointer mem e \<le> n"
   by (simp add: well_formed_memory_def well_formed_parent_first_hop_def alpha_simps)
 
 lemma C_head: "well_formed_memory mem \<Longrightarrow> x < n \<Longrightarrow> u < n \<Longrightarrow>

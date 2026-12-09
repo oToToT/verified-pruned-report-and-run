@@ -32,9 +32,6 @@ lemma list_segment_append: "list_segment f h (xs @ ys) e \<longleftrightarrow> (
 lemma list_segment_upd: "a \<notin> set xs \<Longrightarrow> list_segment (f(a := v)) h xs e \<longleftrightarrow> list_segment f h xs e"
   by (induction xs arbitrary: h) auto
 
-lemma list_segment_cong: "(\<And>x. x \<in> set xs \<Longrightarrow> g x = f x) \<Longrightarrow> list_segment g h xs e \<longleftrightarrow> list_segment f h xs e"
-  by (induction xs arbitrary: h) auto
-
 lemma list_segment_nil_head: "list_segment f h xs 0 \<Longrightarrow> h = (case xs of [] \<Rightarrow> 0 | x # _ \<Rightarrow> Suc x)"
   by (cases xs) auto
 
@@ -55,9 +52,6 @@ qed
 lemma prev_links_upd: "a \<notin> set xs \<Longrightarrow> prev_links (p(a := v)) c xs \<longleftrightarrow> prev_links p c xs"
   by (induction xs arbitrary: c) auto
 
-lemma prev_links_cong: "(\<And>x. x \<in> set xs \<Longrightarrow> g x = f x) \<Longrightarrow> prev_links g c xs \<longleftrightarrow> prev_links f c xs"
-  by (induction xs arbitrary: c) auto
-
 definition last_pointer :: "nat \<Rightarrow> nat list \<Rightarrow> nat" where
   "last_pointer a xs = (if xs = [] then a else Suc (last xs))"
 
@@ -66,11 +60,6 @@ lemma prev_links_append: "prev_links p a (xs @ ys) \<longleftrightarrow> prev_li
 
 definition doubly_linked :: "(nat \<Rightarrow> nat) \<Rightarrow> (nat \<Rightarrow> nat) \<Rightarrow> nat \<Rightarrow> nat list \<Rightarrow> bool" where
   "doubly_linked f p h xs \<longleftrightarrow> list_segment f h xs 0 \<and> prev_links p 0 xs \<and> distinct xs"
-
-lemma doubly_linked_cong:
-  "(\<And>x. x \<in> set xs \<Longrightarrow> f' x = f x) \<Longrightarrow> (\<And>x. x \<in> set xs \<Longrightarrow> p' x = p x) \<Longrightarrow>
-   doubly_linked f' p' h xs \<longleftrightarrow> doubly_linked f p h xs"
-  unfolding doubly_linked_def using list_segment_cong prev_links_cong by metis
 
 text \<open>Pushing a node in front.\<close>
 definition doubly_linked_push_next :: "(nat \<Rightarrow> nat) \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> (nat \<Rightarrow> nat)" where
@@ -161,11 +150,6 @@ lemma doubly_linked_follow_links: "doubly_linked f p h xs \<Longrightarrow> leng
 lemma doubly_linked_set_bound: "doubly_linked f p h xs \<Longrightarrow> set xs \<subseteq> {..<n} \<Longrightarrow> length xs \<le> n"
   by (metis card_lessThan card_mono doubly_linked_def distinct_card finite_lessThan)
 
-lemma doubly_linked_remove_hd:
-  assumes "doubly_linked f p h (t # xs)"
-  shows "doubly_linked_remove_head f p h t = f t" "removeAll t (t # xs) = xs"
-  using assms by (auto simp: doubly_linked_def doubly_linked_remove_head_def removeAll_filter_not_eq filter_id_conv)
-
 
 section \<open>Graphs in compressed sparse row form\<close>
 
@@ -232,11 +216,6 @@ lemma region_base_vals:
   "region_base n m 20 = 24 + 13*(n*n) + 5*n + m" "region_base n m 21 = 24 + 13*(n*n) + 5*n + 2*m"
   "memory_size n m = 24 + 13*(n*n) + 5*n + 3*m"
   by (simp_all add: region_base_def memory_size_def num_regions_def region_size_def numeral_eq_Suc lessThan_Suc)
-
-lemma region_size_vals:
-  "k < 13 \<Longrightarrow> region_size n m k = n * n" "13 \<le> k \<Longrightarrow> k < 17 \<Longrightarrow> region_size n m k = n"
-  "region_size n m 17 = 1" "region_size n m 18 = Suc n" "18 < k \<Longrightarrow> region_size n m k = m"
-  by (auto simp: region_size_def)
 
 
 section \<open>Bounds on distances\<close>
@@ -457,16 +436,6 @@ qed
 lemma out_degree_csr: "x < n \<Longrightarrow> out_degree x = off ! Suc x - off ! x"
   by (simp add: out_neighbors_csr)
 
-lemma upt_off_concat: "k \<le> n \<Longrightarrow> [0..<off ! k] = concat (map (\<lambda>x. [off ! x..<off ! Suc x]) [0..<k])"
-proof (induction k)
-  case 0 then show ?case by (simp add: off_0)
-next
-  case (Suc k)
-  then have "[0..<off ! Suc k] = [0..<off ! k] @ [off ! k..<off ! Suc k]"
-    using off_mono[of k] by (metis Suc_le_lessD le_add_diff_inverse upt_add_eq_append zero_le)
-  then show ?case using Suc by simp
-qed
-
 lemma delta_bound:
   assumes "s < n" "\<delta> s v = Some (a, b)"
   shows "a \<le> (n - 1) * max_weight wt" "b \<le> n - 1"
@@ -607,8 +576,6 @@ definition well_formed_memory :: "nat list \<Rightarrow> bool" where
      \<and> well_formed_queue mem"
 
 lemma well_formed_memory_len: "well_formed_memory mem \<Longrightarrow> length mem = memory_size n m'" by (simp add: well_formed_memory_def)
-lemma well_formed_memory_header: "well_formed_memory mem \<Longrightarrow> k < num_regions \<Longrightarrow> mem ! k = region_base n m' k" by (simp add: well_formed_memory_def)
-
 lemma well_formed_stack_alpha:
   assumes "well_formed_memory mem" "s < n"
   shows "well_formed_stack mem s (stack (alpha mem) s)"
@@ -653,12 +620,6 @@ lemma alpha_simps:
   "e < m' \<Longrightarrow> alpha_edge_pointer mem e = region_get 21 e mem"
   by (simp_all add: alpha_defs)
 
-lemma alpha_out_of_range:
-  "\<not> s < n \<Longrightarrow> alpha_distance mem s t = None" "\<not> t < n \<Longrightarrow> alpha_distance mem s t = None"
-  "\<not> s < n \<Longrightarrow> alpha_settled mem s t = False" "\<not> t < n \<Longrightarrow> alpha_settled mem s t = False"
-  "\<not> s < n \<Longrightarrow> alpha_settled_order mem s = []" "\<not> s < n \<Longrightarrow> alpha_stack mem s = []"
-  by (simp_all add: alpha_defs)
-
 end
 
 
@@ -682,9 +643,6 @@ lemma agreeD: "region_agrees k mem' mem \<Longrightarrow> i < region_size n m' k
 
 lemma region_agrees_region_row: "region_agrees k mem' mem \<Longrightarrow> k < 13 \<Longrightarrow> s < n \<Longrightarrow> region_row k s mem' = region_row k s mem"
   by (auto simp: region_row_def region_agrees_def region_size_def intro!: ext)
-
-lemma region_agrees_trans: "region_agrees k m1 m2 \<Longrightarrow> region_agrees k m2 m3 \<Longrightarrow> region_agrees k m1 m3"
-  by (simp add: region_agrees_def)
 
 lemma region_agrees_sq: "region_agrees k mem' mem \<Longrightarrow> k < 13 \<Longrightarrow> s < n \<Longrightarrow> t < n
    \<Longrightarrow> region_get k (s*n+t) mem' = region_get k (s*n+t) mem"
@@ -892,13 +850,6 @@ proof -
   qed (use Q in blast)
   show ?thesis using W len header_ok region_get PS' L' H' C' Q' by (simp add: well_formed_memory_def)
 qed
-
-lemma well_formed_memory_region_set_header: "\<forall>j<num_regions. region_set k i v mem ! j = mem ! j" by (simp add: region_set_header)
-
-lemma region_set_region_agrees_other:
-  "length mem = memory_size n m' \<Longrightarrow> k' < num_regions \<Longrightarrow> i' < region_size n m' k' \<Longrightarrow> k < num_regions \<Longrightarrow> k \<noteq> k'
-   \<Longrightarrow> region_agrees k (region_set k' i' v mem) mem"
-  by simp
 
 text \<open>Writes to regions that hold no structure.\<close>
 lemma well_formed_memory_region_set_plain:

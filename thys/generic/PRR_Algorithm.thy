@@ -163,21 +163,6 @@ proof -
   qed
 qed
 
-lemma fold_initial_report_edge_counted:
-  "\<exists>j\<le>length es'. fold initial_report_edge_counted es' (st,a,c) = (fold initial_report_edge es' st, a, c + j)"
-proof (induction es' arbitrary: st c)
-  case Nil then show ?case by simp
-next
-  case (Cons e es')
-  obtain j where j: "j \<le> 1" "initial_report_edge_counted e (st,a,c) = (initial_report_edge e st, a, c + j)"
-    using initial_report_edge_counted_eq by blast
-  obtain j' where j': "j' \<le> length es'"
-    "fold initial_report_edge_counted es' (initial_report_edge e st, a, c + j)
-      = (fold initial_report_edge es' (initial_report_edge e st), a, c + j + j')"
-    using Cons.IH by blast
-  show ?case using j j' by (intro exI[of _ "j + j'"]) (simp add: add.assoc)
-qed
-
 lemma additional_report_step_counted_eq:
   "\<exists>j\<le>length (sources_via st (parent st (hd (queue st)) (hd (stack st (hd (queue st))))) (hd (queue st))).
      additional_report_step_counted (st,a,c) = (additional_report_step st, a, c + j)"

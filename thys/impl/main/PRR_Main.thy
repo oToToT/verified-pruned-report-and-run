@@ -136,9 +136,6 @@ proof -
   then show ?thesis using psi_init by linarith
 qed
 
-lemma bound_expand: "3000 * ((n + 1) * (n + m' + 1)) = 3000 * (n * n) + 3000 * (m' * n) + 6000 * n + 3000 * m' + 3000"
-  by (simp add: algebra_simps)
-
 lemma well_formed_memory_len: "well_formed_memory mem \<Longrightarrow> length mem = memory_size n m'"
   by (simp add: header_ok_len)
 

@@ -31,12 +31,6 @@ class weight = linordered_cancel_ab_semigroup_add + comm_monoid_add
 subclass (in weight) ordered_cancel_comm_monoid_add ..
 subclass (in weight) ordered_ab_semigroup_monoid_add_imp_le ..
 
-lemma w_le_add: "0 \<le> (b::'w::weight) \<Longrightarrow> a \<le> a + b"
-  using add_left_mono[of 0 b a] by simp
-
-lemma w_lt_add: "0 < (b::'w::weight) \<Longrightarrow> a < a + b"
-  using add_strict_left_mono[of 0 b a] by simp
-
 instance nat :: weight ..
 instance int :: weight ..
 instance rat :: weight ..
@@ -61,20 +55,8 @@ lemma dist_pair_add_0[simp]: "(0,0) \<oplus> a = a" "a \<oplus> (0,0) = a"
 lemma dist_pair_add_assoc: "a \<oplus> b \<oplus> c = a \<oplus> (b \<oplus> c)"
   by (cases a; cases b; cases c; simp add: add.assoc)
 
-lemma dist_pair_add_comm: "a \<oplus> b = b \<oplus> a"
-  by (cases a; cases b; simp add: add.commute)
-
 lemma dist_pair_add_mono: "a \<le> b \<Longrightarrow> a \<oplus> c \<le> b \<oplus> c"
   by (cases a; cases b; cases c; auto simp: less_eq_prod_def less_prod_def)
-
-lemma dist_pair_add_mono2: "a \<le> b \<Longrightarrow> c \<oplus> a \<le> c \<oplus> b"
-  using dist_pair_add_mono[of a b c] by (simp add: dist_pair_add_comm)
-
-lemma dist_pair_add_strict_mono: "a < b \<Longrightarrow> a \<oplus> c < b \<oplus> c"
-  by (cases a; cases b; cases c; auto simp: less_eq_prod_def less_prod_def)
-
-lemma dist_pair_add_strict_mono2: "a < b \<Longrightarrow> c \<oplus> a < c \<oplus> b"
-  using dist_pair_add_strict_mono[of a b c] by (simp add: dist_pair_add_comm)
 
 lemma dist_pair_add_cancel[simp]: "c \<oplus> a = c \<oplus> b \<longleftrightarrow> a = b"
   by (cases a; cases b; cases c; auto)
@@ -125,9 +107,6 @@ next
   case (step x d t)
   then show ?case using has_walk.step[of s x "d1 \<oplus> d" t] by (simp add: dist_pair_add_assoc)
 qed
-
-lemma has_walk_edge: "(x,t)\<in>E \<Longrightarrow> has_walk x t (edge_dist_pair x t)"
-  using has_walk.step[OF has_walk.refl] by simp
 
 lemma has_walk_edge_count_pos: "has_walk s v d \<Longrightarrow> v \<noteq> s \<Longrightarrow> snd d > 0"
   by (induction rule: has_walk.induct) (auto simp: dist_pair_add_def)
@@ -432,26 +411,6 @@ inductive on_tree_path :: "nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow>
 lemma on_tree_path_reachable: "on_tree_path s y v \<Longrightarrow> reachable s y \<and> reachable s v"
   by (induction rule: on_tree_path.induct) auto
 
-lemma on_tree_path_source: "reachable s y \<Longrightarrow> on_tree_path s y s"
-proof (induction "edge_count s y" arbitrary: y)
-  case 0
-  then have "y = s" using edge_count_tree_parent[of s y] by (cases "y = s") auto
-  then show ?case using on_tree_path.on_tree_path_here 0 by simp
-next
-  case (Suc k)
-  show ?case proof (cases "y = s")
-    case True then show ?thesis using on_tree_path.on_tree_path_here Suc by simp
-  next
-    case False
-    with Suc have "edge_count s (tree_parent s y) = k" "reachable s (tree_parent s y)"
-      using edge_count_tree_parent tree_parent_props by auto
-    with Suc False show ?thesis by (auto intro: on_tree_path.on_tree_path_back)
-  qed
-qed
-
-lemma on_tree_path_tree_parent: "reachable s y \<Longrightarrow> y \<noteq> s \<Longrightarrow> on_tree_path s y (tree_parent s y)"
-  by (auto intro: on_tree_path.intros tree_parent_props)
-
 lemma on_tree_path_cases_ne: "on_tree_path s y v \<Longrightarrow> v \<noteq> y \<Longrightarrow> y \<noteq> s \<and> on_tree_path s (tree_parent s y) v"
   by (cases rule: on_tree_path.cases) auto
 
@@ -525,23 +484,6 @@ proof -
     using parent_candidate_ne_source[OF C1] tree_parent_candidate[OF _ parent_candidate_ne_source[OF C1]] parent_candidate_reachable[OF C1] by blast
   moreover have "tree_parent v y \<le> ?p" using tree_parent_le[OF C1] .
   ultimately show ?thesis by simp
-qed
-
-lemma on_tree_path_source_eq: "on_tree_path s s v \<Longrightarrow> v = s"
-  by (cases rule: on_tree_path.cases) auto
-
-lemma on_tree_path_trans': "on_tree_path v y z \<Longrightarrow> on_tree_path s y v \<Longrightarrow> on_tree_path s y z"
-proof (induction rule: on_tree_path.induct)
-  case (on_tree_path_here y) then show ?case by (auto intro: on_tree_path.on_tree_path_here dest: on_tree_path_reachable)
-next
-  case (on_tree_path_back y z)
-  have yv: "y \<noteq> v" by fact
-  have "y \<noteq> s" using on_tree_path_back.prems yv on_tree_path_source_eq by blast
-  have "tree_parent v y = tree_parent s y" using on_tree_path_tree_parent_eq[OF on_tree_path_back.prems yv[symmetric]] .
-  moreover have "on_tree_path s (tree_parent s y) v" using on_tree_path_cases_ne[OF on_tree_path_back.prems yv[symmetric]] by simp
-  ultimately have "on_tree_path s (tree_parent v y) z" using on_tree_path_back.IH by simp
-  then show ?case using \<open>y \<noteq> s\<close> \<open>tree_parent v y = tree_parent s y\<close> on_tree_path_reachable[OF on_tree_path_back.prems]
-    by (auto intro: on_tree_path.on_tree_path_back)
 qed
 
 text \<open>Properties of the successor.\<close>

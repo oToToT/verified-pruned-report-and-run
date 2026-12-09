@@ -249,8 +249,6 @@ lemma header_memory_0: "header_memory 0 = replicate (memory_size n m') 0"
 lemma memory_size_eq: "memory_size n m' = 24 + 13 * (n * n) + 5 * n + 3 * m'"
   by (simp add: region_base_vals)
 
-lemma memory_size_word_bound: "memory_size n m' < word_bound" by (rule memory_size_lt)
-
 lemma region_base_Suc_lt: "k < num_regions \<Longrightarrow> region_base n m' k + region_size n m' k < word_bound"
   using region_base_mono[of "Suc k" num_regions n m'] memory_size_lt by (simp add: region_base_Suc memory_size_def)
 

@@ -478,22 +478,8 @@ next
   show ?thesis unfolding inv_distance_dp_def SO using A B by blast
 qed
 
-text \<open>The exact key of a target whose selected predecessor is \<open>x\<close>.\<close>
-lemma tree_parent_key:
-  assumes "reachable s t" "t \<noteq> s"
-  shows "the (\<delta> s t) = the (\<delta> s (tree_parent s t)) \<oplus> edge_dist_pair (tree_parent s t) t" "(tree_parent s t, t) \<in> set es"
-proof -
-  note C = tree_parent_candidate[OF assms]
-  from C obtain a where a: "(tree_parent s t, t) \<in> set es" "\<delta> s (tree_parent s t) = Some a" "\<delta> s t = Some (a \<oplus> edge_dist_pair (tree_parent s t) t)"
-    by (rule parent_candidateD)
-  then show "the (\<delta> s t) = the (\<delta> s (tree_parent s t)) \<oplus> edge_dist_pair (tree_parent s t) t" "(tree_parent s t, t) \<in> set es" by simp_all
-qed
-
 lemma lex_pair_le: "((a::'a::linorder), (b::'b::linorder)) \<le> (c, d) \<longleftrightarrow> a < c \<or> (a = c \<and> b \<le> d)"
   by (auto simp: less_eq_prod_def)
-
-lemma lex_pair_less: "((a::'a::linorder), (b::'b::linorder)) < (c, d) \<longleftrightarrow> a < c \<or> (a = c \<and> b < d)"
-  by (auto simp: less_prod_def)
 
 lemma lex_mid_le: "((a::'a::linorder), (t::'b::linorder), (b::'c::linorder)) \<le> (c, t, d) \<longleftrightarrow> (a, b) \<le> (c, d)"
   by (auto simp: less_eq_prod_def less_prod_def)

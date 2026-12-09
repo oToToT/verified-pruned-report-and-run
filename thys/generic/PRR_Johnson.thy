@@ -78,13 +78,6 @@ proof -
   qed
 qed
 
-lemma has_walk_reweight: "has_walk s v (a,k) \<longleftrightarrow> weighted_graph.has_walk E (reweight h) s v (a + h s - h v, k)"
-  using has_walk_reweight_fwd[of s v "(a,k)" h] has_walk_reweight_bwd[of h s v "(a + h s - h v, k)"]
-  by (auto simp: algebra_simps)
-
-lemma has_walk_reweight': "weighted_graph.has_walk E (reweight h) s v (a,k) \<longleftrightarrow> has_walk s v (a - h s + h v, k)"
-  using has_walk_reweight[of s v "a - h s + h v" k h] by (simp add: algebra_simps)
-
 lemma feasible_no_negative_cycle: "feasible h \<Longrightarrow> \<not> negative_cycle"
 proof
   assume F: "feasible h" and "negative_cycle"
@@ -102,9 +95,6 @@ definition shift :: "(nat \<Rightarrow> 'w) \<Rightarrow> nat \<Rightarrow> nat 
 
 lemma shift_mono: "mono (shift h s v)"
   by (auto intro!: monoI simp: shift_def less_eq_prod_def less_prod_def)
-
-lemma shift_strict_mono: "strict_mono (shift h s v)"
-  by (auto intro!: strict_monoI simp: shift_def less_prod_def)
 
 lemma delta_reweight:
   assumes F: "feasible h"
@@ -143,9 +133,6 @@ qed
 text \<open>With a feasible potential (equivalently, without negative cycles, see
   below), \<open>\<delta>\<close> is the least distance pair over all walks.\<close>
 
-lemma delta_None': "\<delta> s v = None \<longleftrightarrow> \<not> (\<exists>d. has_walk s v d)"
-  by (simp add: delta_def)
-
 lemma delta_SomeD':
   assumes F: "feasible h" and D: "\<delta> s v = Some d"
   shows "has_walk s v d"
@@ -169,41 +156,6 @@ proof -
     by (rule monoD[OF shift_mono])
   then show ?thesis using d'(2) by (simp add: shift_def)
 qed
-
-lemma parent_candidate_reweight:
-  assumes F: "feasible h"
-  shows "parent_candidate s v x \<longleftrightarrow> weighted_graph.parent_candidate n E (reweight h) s v x"
-proof -
-  have inj: "shift h s v a = shift h s v b \<longleftrightarrow> a = b" for a b
-    using strict_mono_eq[OF shift_strict_mono] .
-  have eq: "shift h s x a' \<oplus> edge_dist_pair x v = shift h s v (a' \<oplus> weighted_graph.edge_dist_pair (reweight h) x v)" for a'
-    by (simp add: shift_def dist_pair_add_def edge_dist_pair_def weighted_graph.edge_dist_pair_def reweight_def algebra_simps)
-  let ?D = "weighted_graph.delta n E (reweight h)"
-  have Dx: "\<delta> s x = map_option (shift h s x) (?D s x)" and Dv: "\<delta> s v = map_option (shift h s v) (?D s v)"
-    using delta_reweight[OF F] by blast+
-  have "(\<exists>a. \<delta> s x = Some a \<and> \<delta> s v = Some (a \<oplus> edge_dist_pair x v)) \<longleftrightarrow>
-    (\<exists>a'. ?D s x = Some a' \<and> ?D s v = Some (a' \<oplus> weighted_graph.edge_dist_pair (reweight h) x v))"
-  proof
-    assume "\<exists>a. \<delta> s x = Some a \<and> \<delta> s v = Some (a \<oplus> edge_dist_pair x v)"
-    then obtain a where A: "\<delta> s x = Some a" "\<delta> s v = Some (a \<oplus> edge_dist_pair x v)" by blast
-    obtain a' where a': "?D s x = Some a'" "a = shift h s x a'" using A(1) Dx by auto
-    obtain b' where b': "?D s v = Some b'" "a \<oplus> edge_dist_pair x v = shift h s v b'" using A(2) Dv by auto
-    have "shift h s v b' = shift h s v (a' \<oplus> weighted_graph.edge_dist_pair (reweight h) x v)" using a'(2) b'(2) eq by simp
-    then have "b' = a' \<oplus> weighted_graph.edge_dist_pair (reweight h) x v" using inj by blast
-    then show "\<exists>a'. ?D s x = Some a' \<and> ?D s v = Some (a' \<oplus> weighted_graph.edge_dist_pair (reweight h) x v)"
-      using a'(1) b'(1) by blast
-  next
-    assume "\<exists>a'. ?D s x = Some a' \<and> ?D s v = Some (a' \<oplus> weighted_graph.edge_dist_pair (reweight h) x v)"
-    then obtain a' where A: "?D s x = Some a'" "?D s v = Some (a' \<oplus> weighted_graph.edge_dist_pair (reweight h) x v)" by blast
-    have "\<delta> s x = Some (shift h s x a')" using A(1) Dx by simp
-    moreover have "\<delta> s v = Some (shift h s x a' \<oplus> edge_dist_pair x v)" using A(2) Dv eq by simp
-    ultimately show "\<exists>a. \<delta> s x = Some a \<and> \<delta> s v = Some (a \<oplus> edge_dist_pair x v)" by blast
-  qed
-  then show ?thesis by (simp add: parent_candidate_def weighted_graph.parent_candidate_def)
-qed
-
-lemma tree_parent_reweight: "feasible h \<Longrightarrow> tree_parent s v = weighted_graph.tree_parent n E (reweight h) s v"
-  by (simp add: tree_parent_def weighted_graph.tree_parent_def parent_candidate_reweight)
 
 subsubsection \<open>Shortening walks without negative cycles\<close>
 

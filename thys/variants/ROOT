@@ -9,3 +9,4 @@ session PRR_Variants = PRR_Generic +
   theories
     PRR_Bulldoze
     PRR_Double_Pruned
+    PRR_Bulldoze_Double_Pruned

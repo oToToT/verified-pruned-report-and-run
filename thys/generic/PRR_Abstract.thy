@@ -581,12 +581,6 @@ lemma key_le_Some_Some[simp]: "key_le (Some a) (Some b) \<longleftrightarrow> a 
 lemma top_le_target_iff: "top_le_target st v \<longleftrightarrow> key_le (top_key st v) (Some (\<kappa> v (next_target st v)))"
   by (auto simp: top_le_target_def key_le_def split: option.splits)
 
-lemma top_key_None_iff: "top_key st v = None \<longleftrightarrow> stack st v = []"
-  by (auto simp: top_key_def split: list.splits)
-
-lemma top_key_Cons: "stack st v = h # hs \<Longrightarrow> top_key st v = Some (stack_key st v h, h)"
-  by (simp add: top_key_def)
-
 lemma top_key_hd: "stack st v \<noteq> [] \<Longrightarrow> top_key st v = Some (stack_key st v (hd (stack st v)), hd (stack st v))"
   by (cases "stack st v") (auto simp: top_key_def)
 
@@ -748,9 +742,6 @@ proof -
   show ?thesis using O unfolding obligation_def Let_def eq
     using G NG Q by blast
 qed
-
-lemma mono_step_inv_initial_report: "mono_step st st' \<Longrightarrow> inv_initial_report j st \<Longrightarrow> inv_initial_report j st'"
-  unfolding inv_initial_report_def using mono_step_next_target mono_step_obligation by metis
 
 lemma fold_offer_top_le_target:
   assumes "v \<in> set ss" "\<not> settled st v t" "distance st v t = Some d"
@@ -1019,20 +1010,6 @@ proof -
   qed
   have Cs: "inv_sources_via (initial_report_edge j st)" using I by (simp add: inv_report_def inv_sources_via_def)
   show ?thesis using Ls Hs Cs Ps Os Qs IRs by (simp add: inv_report_def)
-qed
-
-lemma fold_ireport_inv:
-  assumes "inv_round k st" "k \<ge> 1"
-  shows "inv_report k m (fold initial_report_edge [0..<m] st)"
-proof -
-  have "inv_report k j (fold initial_report_edge [0..<j] st)" if "j \<le> m" for j
-    using that
-  proof (induction j)
-    case 0 then show ?case using inv_round_rep[OF assms(1)] by simp
-  next
-    case (Suc j) then show ?case using initial_report_edge_inv assms(2) by simp
-  qed
-  then show ?thesis by simp
 qed
 
 text \<open>One iteration of Additional Report (with Lemma 7, correctness of pruning).\<close>
@@ -2143,31 +2120,11 @@ proof -
   then show ?thesis by simp
 qed
 
-lemma Phi_stack_le: "(\<And>s. s < n \<Longrightarrow> inv_stack st s) \<Longrightarrow> Phi_stack st \<le> n * n"
-proof -
-  assume H: "\<And>s. s < n \<Longrightarrow> inv_stack st s"
-  have "length (stack st s) \<le> n" if "s < n" for s
-  proof -
-    have "length (stack st s) = card (set (stack st s))" using H[OF that] by (simp add: inv_stack_def distinct_card)
-    also have "\<dots> \<le> card {..<n}" by (rule card_mono) (use H[OF that] in \<open>auto simp: inv_stack_def\<close>)
-    finally show ?thesis by simp
-  qed
-  then have "Phi_stack st \<le> (\<Sum>s<n. n)" unfolding Phi_stack_def by (intro sum_mono) auto
-  then show ?thesis by simp
-qed
-
 lemma Phi_scan_le_empty: "(\<And>x u. sources_via st x u = []) \<Longrightarrow> Phi_scan st \<le> n * m"
 proof -
   assume "\<And>x u. sources_via st x u = []"
   then have "Phi_scan st \<le> (\<Sum>u<n. \<Sum>e<m. 1)" unfolding Phi_scan_def by (intro sum_mono) auto
   then show ?thesis by simp
-qed
-
-lemma init_C_empty: "sources_via (fold init_source [0..<i] initial_state) x u = []"
-proof (induction i)
-  case 0 then show ?case by (simp add: initial_state_def)
-next
-  case (Suc i) then show ?case by (simp add: init_source_def settle_simps)
 qed
 
 end
