@@ -34,15 +34,21 @@ struct OperationCounts {
 
 namespace detail {
 
+// Eager: Settle relaxes all out-edges of the settled vertex (PR&R).
+// DoublePruned: Settle relaxes nothing; Report relaxes only the reported edges, through
+// Try (Algorithm 5), and the stack keys include the predecessor.
+enum class Mode { kEager, kDoublePruned };
+
+// The outcome of one step of the Bulldoze Phase.
+enum class Step { kSettled, kBlocked, kFinished };
+
+// The mode is a template parameter: each algorithm fixes it, and the engine keeps only
+// the state its mode needs.
+template <Mode kMode>
 class PrrEngine {
  public:
-  // Eager: Settle relaxes all out-edges of the settled vertex (PR&R).
-  // DoublePruned: Settle relaxes nothing; Report relaxes only the reported edges, through
-  // Try (Algorithm 5), and the stack keys include the predecessor.
-  enum class Mode { kEager, kDoublePruned };
-
   // Non-negative weights. Throws std::invalid_argument otherwise.
-  PrrEngine(vertex_t n, std::span<const Edge> edges, Mode mode, OperationCounts* counts);
+  PrrEngine(vertex_t n, std::span<const Edge> edges, OperationCounts* counts);
 
   std::int64_t size() const noexcept { return n_; }
 
@@ -58,7 +64,6 @@ class PrrEngine {
 
   // One step of the Bulldoze Phase for source s (Section 6.2). `finished` marks the
   // finished sources.
-  enum class Step { kSettled, kBlocked, kFinished };
   Step bulldoze_step(std::int64_t s, const std::vector<char>& finished);
 
   // |L[s]|: the number of vertices settled from s.
@@ -68,6 +73,7 @@ class PrrEngine {
   Matrix result() const;
 
  private:
+  static constexpr bool kDoublePruned = kMode == Mode::kDoublePruned;
   static constexpr std::int64_t kNone = -1;
   static constexpr std::size_t kNoEdge = static_cast<std::size_t>(-1);
 
@@ -86,11 +92,10 @@ class PrrEngine {
 
   std::int64_t n_;
   Adjacency adj_;
-  Mode mode_;
   OperationCounts* counts_;
 
   // D[s][t] = (dist, hops), hops = kNone for infinity; P[s][t] = pred, S[s][t] = first.
-  // pred_edge[s][t] is the edge (P[s][t], t) that gave D[s][t].
+  // pred_edge[s][t] is the edge (P[s][t], t) that gave D[s][t] (Double-Pruned only).
   std::vector<weight_t> dist_;
   std::vector<std::int64_t> hops_, pred_, first_;
   std::vector<std::size_t> pred_edge_;
@@ -101,14 +106,17 @@ class PrrEngine {
   std::vector<std::int64_t> h_top_, h_below_, h_above_;
   std::vector<char> in_h_;
   std::vector<weight_t> key_dist_;
-  std::vector<std::int64_t> key_hops_, key_pred_;
+  std::vector<std::int64_t> key_hops_, key_pred_;  // key_pred: Double-Pruned only
   // C[x][u]: singly linked list of the entries x*n + s, head c_head[x*n + u].
   std::vector<std::int64_t> c_head_, c_next_;
   std::vector<std::size_t> ptr_;                              // ptr[e]
-  std::vector<std::pair<std::int64_t, std::int64_t>> cache_;  // cache[e] (Double-Pruned)
+  std::vector<std::pair<std::int64_t, std::int64_t>> cache_;  // cache[e] (Double-Pruned only)
   std::vector<std::int64_t> queue_;                           // Q
   std::vector<char> in_q_;
 };
+
+extern template class PrrEngine<Mode::kEager>;
+extern template class PrrEngine<Mode::kDoublePruned>;
 
 // A PR&R variant for non-negative weights.
 using NonNegativeApsp = Matrix (*)(vertex_t n, std::span<const Edge> edges, OperationCounts* counts);

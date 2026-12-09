@@ -21,7 +21,8 @@ std::optional<Matrix> prr_bulldoze(vertex_t n, std::span<const Edge> edges,
 namespace detail {
 // Alternates the two phases until every source is finished, on an engine whose sources
 // are settled.
-void bulldoze_phases(PrrEngine& engine);
+template <Mode kMode>
+void bulldoze_phases(PrrEngine<kMode>& engine);
 }  // namespace detail
 
 }  // namespace prr::reference

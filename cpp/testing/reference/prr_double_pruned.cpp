@@ -6,7 +6,7 @@ namespace prr::reference {
 namespace {
 
 Matrix non_negative(vertex_t n, std::span<const Edge> edges, OperationCounts* counts) {
-  detail::PrrEngine engine(n, edges, detail::PrrEngine::Mode::kDoublePruned, counts);
+  detail::PrrEngine<detail::Mode::kDoublePruned> engine(n, edges, counts);
   engine.settle_sources();
   detail::report_and_run_rounds(engine);
   return engine.result();

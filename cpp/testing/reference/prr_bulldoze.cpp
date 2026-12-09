@@ -8,17 +8,18 @@ namespace prr::reference {
 
 namespace detail {
 
-void bulldoze_phases(PrrEngine& engine) {
+template <Mode kMode>
+void bulldoze_phases(PrrEngine<kMode>& engine) {
   const auto n = static_cast<std::size_t>(engine.size());
   std::vector<char> finished(n, 0), in_a(n, 0);
   while (true) {
     // Bulldoze Phase: each unfinished source in turn settles while it can.
     for (std::size_t s = 0; s < n; ++s) {
       if (finished[s]) continue;
-      PrrEngine::Step step;
+      Step step;
       do step = engine.bulldoze_step(static_cast<std::int64_t>(s), finished);
-      while (step == PrrEngine::Step::kSettled);
-      if (step == PrrEngine::Step::kFinished) finished[s] = 1;
+      while (step == Step::kSettled);
+      if (step == Step::kFinished) finished[s] = 1;
     }
 
     // Report-and-Run Phase for A, the unfinished sources with the fewest settled vertices.
@@ -35,12 +36,15 @@ void bulldoze_phases(PrrEngine& engine) {
   }
 }
 
+template void bulldoze_phases(PrrEngine<Mode::kEager>&);
+template void bulldoze_phases(PrrEngine<Mode::kDoublePruned>&);
+
 }  // namespace detail
 
 namespace {
 
 Matrix non_negative(vertex_t n, std::span<const Edge> edges, OperationCounts* counts) {
-  detail::PrrEngine engine(n, edges, detail::PrrEngine::Mode::kEager, counts);
+  detail::PrrEngine<detail::Mode::kEager> engine(n, edges, counts);
   engine.settle_sources();
   detail::bulldoze_phases(engine);
   return engine.result();

@@ -20,7 +20,8 @@ std::optional<Matrix> pruned_report_and_run(vertex_t n, std::span<const Edge> ed
 
 namespace detail {
 // The n - 1 rounds of Report and Run, on an engine whose sources are settled.
-void report_and_run_rounds(PrrEngine& engine);
+template <Mode kMode>
+void report_and_run_rounds(PrrEngine<kMode>& engine);
 }  // namespace detail
 
 }  // namespace prr::reference
