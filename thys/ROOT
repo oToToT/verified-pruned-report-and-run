@@ -50,6 +50,7 @@ session PRR_Variants_Impl in "impl/variants" = PRR_APSP +
   theories
     PRR_Bulldoze_Impl
     PRR_Double_Pruned_Impl
+    PRR_Bulldoze_Double_Pruned_Impl
 
 (* The APSP entry points of the variations, and the export of all entry points to
    build/generated/prr.ll (with the C header prr.h). *)
