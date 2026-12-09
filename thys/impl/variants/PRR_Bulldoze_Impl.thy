@@ -1543,6 +1543,221 @@ proof -
     done
 qed
 
+
+subsection \<open>The rounds\<close>
+
+lemma bull_rounds_body_spec:
+  assumes W: "well_formed_memory mem" and I: "inv_bulldoze id inv_rows (alpha mem, fin_of fA)"
+    and U: "\<exists>s<n. \<not> fin_of fA s" and L: "length fA = n"
+  shows "bull_rounds_body n (go, mem, fA) \<le> SPEC (\<lambda>(go', r, fA'). well_formed_memory r \<and> length fA' = n
+        \<and> (alpha r, fin_of fA') = bulldoze_round bulldoze_step report_run_phase (alpha mem, fin_of fA)
+        \<and> go' = (\<exists>s<n. \<not> fin_of fA' s) \<and> psiB (alpha r) \<le> psiB (alpha mem) + 803 * m' + 236 * n + 75)
+     (\<lambda>(go', r, fA'). each_operation (803 * m' + 236 * n + 75 + psiB (alpha mem) - psiB (alpha r)))"
+proof -
+  define Y where "Y = bulldoze_phase bulldoze_step (alpha mem, fin_of fA)"
+  have IY: "inv_bulldoze id inv_rows Y" using bulldoze_phase_correct(1)[OF bulldoze_step_spec I] by (simp add: Y_def)
+  have R1: "\<forall>s<n. snd Y s \<Longrightarrow> bulldoze_round bulldoze_step report_run_phase (alpha mem, fin_of fA) = Y"
+    by (simp add: bulldoze_round_def Y_def)
+  have R2: "\<not> (\<forall>s<n. snd Y s) \<Longrightarrow> bulldoze_round bulldoze_step report_run_phase (alpha mem, fin_of fA) = report_run_phase Y"
+    by (auto simp: bulldoze_round_def Y_def Let_def)
+  show ?thesis
+    unfolding bull_rounds_body_def SPEC_def
+    apply (spec_vcg rules: gwp_SPEC_final[OF bull_phase_prog_spec] gwp_SPEC_final[OF unfinished_prog_spec]
+        gwp_SPEC_final[OF bull_rr_prog_spec] gwp_case_prod)
+    apply (all \<open>(not_cost, rule L)?\<close>)
+    using W I apply (all \<open>(not_cost, (simp; fail))?\<close>)
+    apply (all \<open>(not_cost, (simp add: Y_def[symmetric] IY; fail))?\<close>)
+    apply (all \<open>(clarsimp simp: Y_def[symmetric])?\<close>)
+    apply (all \<open>(insert IY R1 R2, auto simp: Y_def[symmetric]; fail)?\<close>)
+    apply (all \<open>(rule each_operation_leI, uc_le, simp, linarith?)?\<close>)
+    apply (all \<open>(linarith)?\<close>)
+    apply (all \<open>(rule L)?\<close>)
+    done
+qed
+
+
+lemma round_measure:
+  fixes C :: nat
+  assumes "mu \<le> n" "g' \<Longrightarrow> mu < mu'"
+  shows "(if g' then (n + 1 - mu') * C else 0) + C \<le> (n + 1 - mu) * C"
+proof (cases g')
+  case True
+  then have "n + 1 - mu' + 1 \<le> n + 1 - mu" using assms by linarith
+  then have "(n + 1 - mu' + 1) * C \<le> (n + 1 - mu) * C" by (rule mult_le_mono1)
+  then show ?thesis using True by (simp add: algebra_simps)
+next
+  case False
+  have "1 * C \<le> (n + 1 - mu) * C" using assms(1) by (intro mult_le_mono1) linarith
+  then show ?thesis using False by simp
+qed
+
+lemma return_spec: "RETURNT g \<le> SPEC (\<lambda>b. b = g) (\<lambda>_. each_operation 0)"
+  unfolding SPEC_def
+  apply (spec_vcg rules: )
+  apply (all \<open>(post simps: )?\<close>)
+  done
+
+lemma min_len_pos:
+  assumes I: "inv_bulldoze id inv_rows X" and U: "\<exists>s<n. \<not> snd X s"
+  shows "1 \<le> min_len id X"
+proof -
+  obtain v where v: "v < n" "\<not> snd X v" "min_len id X = length (settled_order (fst X) v)"
+    using min_len_in[OF U, where proj = id] by (metis id_apply)
+  have "inv_row (fst X) v" using I v(1) by (simp add: inv_bulldoze_def inv_rows_def)
+  then show ?thesis using inv_row_D(4) v(3) by simp
+qed
+
+lemma bull_rounds_loop_spec:
+  assumes W: "well_formed_memory mem" and I: "inv_bulldoze id inv_rows (alpha mem, fin_of fA)" and L: "length fA = n"
+    and go: "go = (\<exists>s<n. \<not> fin_of fA s)"
+  shows "monadic_WHILEIT (\<lambda>_. True) (\<lambda>(go, mem, finA). RETURNT go) (bull_rounds_body n) (go, mem, fA)
+    \<le> SPEC (\<lambda>(go', r, fA'). well_formed_memory r \<and> inv_bulldoze id inv_rows (alpha r, fin_of fA') \<and> (\<forall>s<n. fin_of fA' s)
+         \<and> psiB (alpha r) \<le> n * (803 * m' + 236 * n + 85) + psiB (alpha mem))
+      (\<lambda>(go', r, fA'). each_operation (n * (803 * m' + 236 * n + 85) + psiB (alpha mem) - psiB (alpha r) + 2))"
+proof -
+  have E0: "(if go then (n + 1 - min_len id (alpha mem, fin_of fA)) * (803 * m' + 236 * n + 85) else 0) \<le> n * (803 * m' + 236 * n + 85)"
+  proof (cases go)
+    case True
+    then have "1 \<le> min_len id (alpha mem, fin_of fA)" using min_len_pos[OF I] go by simp
+    then show ?thesis using True by (simp add: mult_le_mono1)
+  qed simp
+  show ?thesis
+  apply (rule SPEC_conseq[OF while_each_operation[where
+        I = "\<lambda>(go, r, fA'). well_formed_memory r \<and> length fA' = n \<and> inv_bulldoze id inv_rows (alpha r, fin_of fA') \<and> go = (\<exists>s<n. \<not> fin_of fA' s)"
+        and E = "\<lambda>(go, r, fA'). (if go then (n + 1 - min_len id (alpha r, fin_of fA')) * (803 * m' + 236 * n + 85) else 0) + psiB (alpha r)"
+        and B = "\<lambda>(go, r, fA'). go" and cb = 0
+        and cf = "\<lambda>(go, r, fA') (go', r', fA''). 803 * m' + 236 * n + 75 + psiB (alpha r) - psiB (alpha r')"]])
+  subgoal using W I L go by simp
+  subgoal for st by (cases st) (simp only: prod.case, rule return_spec)
+  subgoal premises p for st
+  proof -
+    obtain g r fA' where st: "st = (g, r, fA')" by (metis prod.collapse)
+    have J: "well_formed_memory r" "length fA' = n" "inv_bulldoze id inv_rows (alpha r, fin_of fA')" "g" "\<exists>s<n. \<not> fin_of fA' s"
+      using p st by auto
+    have U': "\<exists>s<n. \<not> snd (alpha r, fin_of fA') s" using J(5) by simp
+    have mu: "min_len id (alpha r, fin_of fA') \<le> n" using min_len_le_n[OF bulldoze_step_spec J(3) U'] .
+    show ?thesis unfolding st
+      apply (rule SPEC_conseq[OF bull_rounds_body_spec[OF J(1) J(3) J(5) J(2)]])
+      subgoal premises q for x
+      proof -
+        obtain g' r' fA'' where x: "x = (g', r', fA'')" by (metis prod.collapse)
+        have Q: "well_formed_memory r'" "length fA'' = n"
+          "(alpha r', fin_of fA'') = bulldoze_round bulldoze_step report_run_phase (alpha r, fin_of fA')"
+          "g' = (\<exists>s<n. \<not> fin_of fA'' s)" "psiB (alpha r') \<le> psiB (alpha r) + 803 * m' + 236 * n + 75"
+          using q by (simp_all add: x)
+        have inv': "inv_bulldoze id inv_rows (alpha r', fin_of fA'')"
+          using bulldoze_round_correct[OF bulldoze_step_spec report_run_spec J(3) U'] Q(3) by simp
+        have prog: "min_len id (alpha r, fin_of fA') < min_len id (alpha r', fin_of fA'')" if g': g'
+        proof -
+          have "\<exists>s<n. \<not> snd (bulldoze_round bulldoze_step report_run_phase (alpha r, fin_of fA')) s"
+            using Q(4) g' by (simp add: Q(3)[symmetric])
+          from bulldoze_round_progress[OF bulldoze_step_spec report_run_progress J(3) U' this] show ?thesis by (simp add: Q(3)[symmetric])
+        qed
+        have M: "(if g' then (n + 1 - min_len id (alpha r', fin_of fA'')) * (803 * m' + 236 * n + 85) else 0) + (803 * m' + 236 * n + 85)
+            \<le> (n + 1 - min_len id (alpha r, fin_of fA')) * (803 * m' + 236 * n + 85)"
+          by (rule round_measure[OF mu prog])
+        show ?thesis using Q inv' M J(4) by (simp add: x)
+      qed
+      done
+  qed
+  subgoal premises p for st
+  proof -
+    obtain a b c where st: "st = (a, b, c)" by (metis prod.collapse)
+    have na: "a = False" using p st by auto
+    have P: "well_formed_memory b" "inv_bulldoze id inv_rows (alpha b, fin_of c)" "\<forall>s<n. fin_of c s"
+      "psiB (alpha b) \<le> (if go then (n + 1 - min_len id (alpha mem, fin_of fA)) * (803 * m' + 236 * n + 85) else 0) + psiB (alpha mem)"
+      using p st by auto
+    define K where "K = (if go then (n + 1 - min_len id (alpha mem, fin_of fA)) * (803 * m' + 236 * n + 85) else 0)"
+    have K1: "K \<le> n * (803 * m' + 236 * n + 85)" using E0 by (simp only: K_def)
+    have K2: "psiB (alpha b) \<le> K + psiB (alpha mem)" using P(4) by (simp only: K_def)
+    show ?thesis unfolding st
+      apply (simp only: prod.case na if_False K_def[symmetric] add_0_left add_0_right)
+      apply (intro conjI each_operation_mono)
+      apply (all \<open>insert P(1-3) K1 K2\<close>)
+      apply (all \<open>assumption | linarith\<close>)
+      done
+  qed
+  done
+qed
+
+
+lemma bull_rounds_prog_spec:
+  assumes W: "well_formed_memory mem" and I: "inv_bulldoze id inv_rows (alpha mem, fin_of fA)" and L: "length fA = n"
+  shows "bull_rounds_prog n mem fA \<le> SPEC (\<lambda>(r, fA'). well_formed_memory r \<and> inv_bulldoze id inv_rows (alpha r, fin_of fA')
+        \<and> (\<forall>s<n. fin_of fA' s) \<and> psiB (alpha r) \<le> n * (803 * m' + 236 * n + 85) + psiB (alpha mem))
+     (\<lambda>(r, fA'). each_operation (8 * n + 10 + n * (803 * m' + 236 * n + 85) + psiB (alpha mem) - psiB (alpha r)))"
+  unfolding bull_rounds_prog_def SPEC_def
+  apply (spec_vcg rules: gwp_SPEC_final[OF unfinished_prog_spec] gwp_SPEC_final[OF bull_rounds_loop_spec] gwp_case_prod)
+  apply (all \<open>(not_cost, rule L)?\<close>)
+  using W I apply (all \<open>(not_cost, (simp; fail))?\<close>)
+  apply (all \<open>(clarsimp)?\<close>)
+  apply (all \<open>(simp only: each_operation_add, rule each_operation_mono, linarith)?\<close>)
+  done
+
+text \<open>The arithmetic of the final bound.\<close>
+lemma bull_final_arith:
+  fixes N M x y z b S :: nat
+  assumes "S = 24 + 13 * (N * N) + 5 * N + 3 * M" "x \<le> 700 * (N * N) + 1150 * (M * N)" "y \<le> x + 200 * N" "b \<le> N * M"
+  shows "S + (20 * N + (25 * M + 600)) + (200 * N + x - y + 5) + (N + 5)
+      + (8 * N + 10 + N * (803 * M + 236 * N + 85) + (y + 170 * b) - z) \<le> 3000 * ((N + 1) * (N + M + 1))"
+proof -
+  have e: "3000 * ((N + 1) * (N + M + 1)) = 3000 * (N * N) + 3000 * (M * N) + 6000 * N + 3000 * M + 3000"
+    by (simp add: algebra_simps)
+  have f: "N * (803 * M + 236 * N + 85) = 803 * (M * N) + 236 * (N * N) + 85 * N" by (simp add: algebra_simps)
+  have g: "170 * b \<le> 170 * (M * N)" using assms(4) by (simp add: mult.commute)
+  show ?thesis using assms(1-3) e f g by linarith
+qed
+
+lemma bull_prog_spec:
+  "bull_prog n m' off dst wt \<le> SPEC (\<lambda>r. (\<forall>s<n. \<forall>t<n. apsp_out n r s t = \<delta> s t) \<and> length r = memory_size n m')
+     (\<lambda>_. each_operation (3000 * ((n + 1) * (n + m' + 1))))"
+proof -
+  have final: "\<forall>s<n. \<forall>t<n. apsp_out n r s t = \<delta> s t"
+    if "inv_bulldoze id inv_rows (alpha r, fin_of fA)" "\<forall>s<n. fin_of fA s" for r fA
+  proof (intro allI impI)
+    fix s t assume st: "s < n" "t < n"
+    have "unsettled (alpha r) s = {}" using that st by (auto simp: inv_bulldoze_def fin_sound_def)
+    then have "distance (alpha r) s t = \<delta> s t" using rows_final(2)[of "alpha r" s t] that st by (simp add: inv_bulldoze_def)
+    then show "apsp_out n r s t = \<delta> s t" using distance_apsp_out[OF st] by simp
+  qed
+  have init_inv: "inv_bulldoze id inv_rows (alpha r, fin_of (replicate n 0))" if "inv_round 1 (alpha r)" for r
+    using inv_round_rows[OF that] by (simp add: inv_bulldoze_def fin_sound_def fin_of_def)
+  have pb: "Phi_bull st \<le> n * m'" for st using Phi_bull_le[of st] by simp
+  show ?thesis
+    unfolding bull_prog_def SPEC_def
+    apply (spec_vcg rules: gwp_SPEC_final[OF setup_prog_spec] gwp_SPEC_final[OF init_prog_spec] new_rule
+        gwp_SPEC_final[OF bull_rounds_prog_spec] gwp_case_prod)
+    using init_mem apply (all \<open>(not_cost, (simp add: init_inv; fail))?\<close>)
+    apply (all \<open>(clarsimp simp: final well_formed_memory_len)?\<close>)
+    apply (all \<open>(rule each_operation_leI, uc_le)?\<close>)
+    subgoal premises p for ra mem finA
+    proof -
+      have P6: "psi (alpha ra) \<le> psi initial_state + 200 * n" using p by simp
+      note A = bull_final_arith[where y = "psi (alpha ra)" and b = "Phi_bull (alpha ra)" and z = "psiB (alpha mem)",
+          OF memory_size_eq psi_init' P6 pb]
+      have B: "psiB (alpha ra) = psi (alpha ra) + 170 * Phi_bull (alpha ra)" by (simp add: psiB_def)
+      have C: "3000 * ((n + 1) * (n + m' + 1)) = 3000 + (6000 * n + (3000 * m' + 3000 * (n * (n + m'))))"
+        by (simp add: algebra_simps)
+      have D: "n * (803 * m' + (236 * n + 85)) = n * (803 * m' + 236 * n + 85)" by (simp add: add.assoc)
+      show ?thesis using A B C D P6 by linarith
+    qed
+    done
+qed
+
+text \<open>The end-to-end result for Bulldoze: same output and the same \<open>O(n (n + m))\<close> bound as
+  the base algorithm.\<close>
+theorem bull_impl_correct:
+  "llvm_htriple
+     ($each_operation (3000 * ((n + 1) * (n + m' + 1)))
+      ** hn_ctxt nat64_assn n ni ** hn_ctxt nat64_assn m' mi ** hn_ctxt nat64_array_assn off offi ** hn_ctxt nat64_array_assn dst dsti ** hn_ctxt nat64_array_assn wt wti)
+     (bull_impl ni mi offi dsti wti)
+     (\<lambda>r. (EXS mem. \<up>((\<forall>s<n. \<forall>t<n. apsp_out n mem s t = \<delta> s t) \<and> length mem = memory_size n m') ** nat64_array_assn mem r)
+      ** hn_ctxt nat64_assn n ni ** hn_ctxt nat64_assn m' mi ** hn_ctxt nat64_array_assn off offi ** hn_ctxt nat64_array_assn dst dsti ** hn_ctxt nat64_array_assn wt wti)"
+  apply (rule ht_from_hnr_simple)
+  apply (rule hn_refine_ref)
+   apply (rule bull_impl.refine[to_hnr, unfolded APP_def PR_CONST_def])
+  using bull_prog_spec unfolding SPEC_REST_emb'_conv .
+
 end
 
 end
