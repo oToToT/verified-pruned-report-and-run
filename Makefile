@@ -44,12 +44,12 @@ thys/llvm_base/thys:
 	@test -d "$(LLVM_TIME)/thys" || { echo "Set LLVM_TIME to your isabelle_llvm_time checkout"; exit 1; }
 	ln -sfn "$(abspath $(LLVM_TIME))/thys" $@
 
-# export_llvm writes the code while PRR_Johnson_Impl is checked, so an up-to-date session
+# export_llvm writes the code while PRR_APSP is checked, so an up-to-date session
 # would not write it again: -c rebuilds the last session (about a minute); sessions whose
 # theories did not change are not checked again.
 $(GEN)/prr.ll $(GEN)/prr.h &: $(THEORIES) | thys/llvm_base/thys
 	@mkdir -p $(GEN)
-	$(ISABELLE) build -v $(BUILD_OPTS) -c -d thys PRR_Johnson
+	$(ISABELLE) build -v $(BUILD_OPTS) -c -d thys PRR_APSP
 	@touch $(GEN)/prr.ll $(GEN)/prr.h
 
 proof: $(GEN)/prr.ll
@@ -84,9 +84,9 @@ build: $(B)/prr $(B)/prr_test $(B)/prr_bench
 run: $(B)/prr
 	@echo "== distance matrix of examples/small.txt (row = source) =="
 	./$(B)/prr examples/small.txt
-	@echo "== signed weights (Johnson's reweighting) =="
-	./$(B)/prr --johnson examples/negative.txt
-	./$(B)/prr --johnson examples/negcycle.txt
+	@echo "== signed weights =="
+	./$(B)/prr examples/negative.txt
+	./$(B)/prr examples/negcycle.txt
 
 test: $(B)/prr_test
 	./$(B)/prr_test

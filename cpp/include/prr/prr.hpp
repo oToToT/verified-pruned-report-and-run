@@ -1,9 +1,7 @@
 // C++20 binding for the verified LLVM code (build/generated/prr.ll, made by `make proof`).
 //
-// The two exported functions are proved correct in Isabelle/LLVM with Time:
-//
-//   prr_apsp     theorem prr_impl_correct      (thys/impl/main/PRR_Main.thy)
-//   prr_johnson  theorem johnson_impl_correct  (thys/impl/johnson/PRR_Johnson_Impl.thy)
+// The exported function prr_apsp is proved correct in Isabelle/LLVM with Time, by
+// theorem apsp_impl_correct in thys/impl/apsp/PRR_APSP.thy.
 //
 // The binding is not verified. It does three things:
 //   * it turns an edge list into the CSR form the theorems assume (no repeated
@@ -79,24 +77,24 @@ class DistanceMatrix {
   struct Free {
     void operator()(std::int64_t* p) const noexcept { std::free(p); }
   };
-  DistanceMatrix(vertex_t n, std::int64_t* data, std::size_t distance_base) noexcept;
+  DistanceMatrix(vertex_t n, std::int64_t* data) noexcept : n_(n), data_(data) {}
 
+  // The array of apsp_result: entry 0 is the negative-cycle flag, the distance of
+  // (s,t) is at 1 + s*n + t and the number of edges plus one (0: unreachable) at
+  // 1 + n*n + s*n + t.
   vertex_t n_;
   std::unique_ptr<std::int64_t, Free> data_;
-  std::size_t distance_base_;  // distance of (s,t) at distance_base_ + s*n + t
-  std::size_t edges_base_;     // number of edges plus one (0: unreachable) at edges_base_ + s*n + t
 
-  friend DistanceMatrix apsp(const CsrGraph&);
-  friend std::optional<DistanceMatrix> johnson(const CsrGraph&);
+  friend std::optional<DistanceMatrix> apsp(const CsrGraph&);
 };
 
-// Non-negative weights: Pruned Report-and-Run, O(n(n+m)).
-// Requires 24 + 13n^2 + 5n + 3m < 2^62 and (n+1) * max weight < 2^62.
-DistanceMatrix apsp(const CsrGraph& g);
-
-// Signed weights: Johnson's reweighting with Bellman-Ford, then PR&R, O(n(n+m)).
+// All-pairs shortest paths with signed weights, in O(n(n+m)): Bellman-Ford (stopping
+// after the first pass that changes nothing, so a single pass for non-negative weights),
+// Johnson's reweighting, then Pruned Report-and-Run.
 // nullopt iff the graph has a cycle of negative length.
-// Requires 24 + 13n^2 + 5n + 3m < 2^62 and (n+1) * (n*m + n + 1) * max|weight| < 2^62.
-std::optional<DistanceMatrix> johnson(const CsrGraph& g);
+// Requires 24 + 13n^2 + 5n + 3m < 2^62 and (n+1) * (P + n*N) < 2^62, where P is the
+// largest positive weight and N the magnitude of the most negative one (each 0 if there
+// is none). For non-negative weights this is (n+1) * max weight < 2^62.
+std::optional<DistanceMatrix> apsp(const CsrGraph& g);
 
 }  // namespace prr

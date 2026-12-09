@@ -32,12 +32,12 @@ session PRR in "impl/main" = PRR_Core +
   theories
     PRR_Main
 
-(* Johnson's reweighting: Bellman-Ford on signed weights, then PR&R. Proves the final
-   Hoare triple of prr_johnson and exports both functions to build/generated/prr.ll
-   (with the C header prr.h). *)
-session PRR_Johnson in "impl/johnson" = PRR +
+(* All-pairs shortest paths with signed weights: Bellman-Ford with early exits, then
+   Johnson's reweighting and PR&R. Proves the final Hoare triple of prr_apsp and exports
+   it to build/generated/prr.ll (with the C header prr.h). *)
+session PRR_APSP in "impl/apsp" = PRR +
   options [document = false, timeout = 0]
   sessions
     PRR_Generic
   theories
-    PRR_Johnson_Impl
+    PRR_APSP

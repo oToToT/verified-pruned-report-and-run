@@ -87,8 +87,8 @@ declare
   init_body_impl_def[llvm_inline]
   init_impl_def[llvm_inline]
 
-text \<open>The LLVM code is exported together with Johnson's variant, in
-  \<open>PRR_Johnson_Impl\<close>.\<close>
+text \<open>The LLVM code is exported by \<open>PRR_APSP\<close>, which runs this program on the
+  reweighted graph.\<close>
 
 subsection \<open>Reading the result\<close>
 

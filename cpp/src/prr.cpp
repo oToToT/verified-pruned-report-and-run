@@ -4,13 +4,12 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <initializer_list>
 #include <limits>
 
 extern "C" {
-// prr_apsp and prr_johnson, generated together with prr.ll by the export_llvm command at
-// the end of thys/impl/johnson/PRR_Johnson_Impl.thy. Their theorems state that the input
-// arrays are left unchanged, so passing pointers into const vectors is safe.
+// prr_apsp, generated together with prr.ll by the export_llvm command at the end of
+// thys/impl/apsp/PRR_APSP.thy. Its theorem states that the input arrays are left
+// unchanged, so passing pointers into const vectors is safe.
 #include "prr.h"
 
 // Runtime support required by code generated with Isabelle/LLVM.
@@ -33,20 +32,10 @@ void isabelle_llvm_free(char* p) { std::free(p); }
 namespace prr {
 namespace {
 
-// Exact arithmetic for the bound checks: all inputs are below 2^63, and every
-// product below is checked against 2^62 before the next multiplication.
+// Exact arithmetic for the bound checks. With n < 2^31 and weights of magnitude at most
+// 2^63, (n+1) * (P + n*N) < 2^32 * 2^95, so nothing overflows 128 bits.
 __extension__ using u128 = unsigned __int128;
 constexpr u128 kLimit = u128{1} << 62;
-
-bool below_limit(std::initializer_list<u128> factors) {
-  u128 acc = 1;
-  for (u128 f : factors) {
-    if (f == 0) return true;
-    if (acc > (kLimit - 1) / f) return false;
-    acc *= f;
-  }
-  return acc < kLimit;
-}
 
 void check_size(const CsrGraph& g) {
   const u128 n = static_cast<u128>(g.num_vertices()), m = static_cast<u128>(g.num_edges());
@@ -102,50 +91,32 @@ CsrGraph CsrGraph::from_edges(vertex_t n, std::span<const Edge> edges) {
   return g;
 }
 
-DistanceMatrix::DistanceMatrix(vertex_t n, std::int64_t* data, std::size_t distance_base) noexcept
-    : n_(n),
-      data_(data),
-      distance_base_(distance_base),
-      edges_base_(distance_base + static_cast<std::size_t>(n) * static_cast<std::size_t>(n)) {}
-
 std::optional<DistancePair> DistanceMatrix::operator()(vertex_t s, vertex_t t) const noexcept {
-  const auto i = static_cast<std::size_t>(s * n_ + t);
-  const std::int64_t e = data_.get()[edges_base_ + i];
+  const auto nn = static_cast<std::size_t>(n_) * static_cast<std::size_t>(n_);
+  const auto i = 1 + static_cast<std::size_t>(s * n_ + t);
+  const std::int64_t e = data_.get()[nn + i];
   if (e == 0) return std::nullopt;
-  return DistancePair{data_.get()[distance_base_ + i], e - 1};
+  return DistancePair{data_.get()[i], e - 1};
 }
 
-DistanceMatrix apsp(const CsrGraph& g) {
+std::optional<DistanceMatrix> apsp(const CsrGraph& g) {
   check_size(g);
-  weight_t wmax = 0;
+  u128 pos = 0, neg = 0;  // P and N of the precondition
   for (weight_t w : g.weights()) {
-    if (w < 0) throw precondition_error("negative weight: use prr::johnson");
-    wmax = std::max(wmax, w);
+    if (w >= 0)
+      pos = std::max(pos, static_cast<u128>(w));
+    else  // -w without overflow, also for the least int64_t
+      neg = std::max(neg, static_cast<u128>(-(w + 1)) + 1);
   }
-  if (!below_limit({static_cast<u128>(g.num_vertices()) + 1, static_cast<u128>(wmax)}))
-    throw precondition_error("weights too large: (n+1) * max weight must be below 2^62");
-  std::int64_t* mem = prr_apsp(g.num_vertices(), g.num_edges(), mut(g.offsets()), mut(g.targets()),
-                               mut(g.weights()));
-  // apsp_out: the distance of (s,t) at 22 + s*n + t, edges + 1 at 22 + n*n + s*n + t.
-  return DistanceMatrix(g.num_vertices(), mem, 22);
-}
-
-std::optional<DistanceMatrix> johnson(const CsrGraph& g) {
-  check_size(g);
-  u128 wabs = 0;
-  for (weight_t w : g.weights())
-    // |w| without overflow, also for the least int64_t.
-    wabs = std::max(wabs, w < 0 ? static_cast<u128>(-(w + 1)) + 1 : static_cast<u128>(w));
-  const u128 n = static_cast<u128>(g.num_vertices()), m = static_cast<u128>(g.num_edges());
-  if (!below_limit({n + 1, n * m + n + 1, wabs}))
+  const u128 n = static_cast<u128>(g.num_vertices());
+  if (!((n + 1) * (pos + n * neg) < kLimit))
     throw precondition_error(
-        "weights too large: (n+1) * (n*m + n + 1) * max|weight| must be below 2^62");
-  std::int64_t* out = prr_johnson(g.num_vertices(), g.num_edges(), mut(g.offsets()),
-                                  mut(g.targets()), mut(g.weights()));
-  // jout: out[0] = 1 for a negative cycle; the distance of (s,t) at 1 + s*n + t,
-  // edges + 1 at 1 + n*n + s*n + t.
-  DistanceMatrix result(g.num_vertices(), out, 1);
-  if (out[0] == 1) return std::nullopt;
+        "weights too large: (n+1) * (P + n*N) must be below 2^62, where P is the largest "
+        "positive weight and N the magnitude of the most negative one");
+  std::int64_t* out = prr_apsp(g.num_vertices(), g.num_edges(), mut(g.offsets()), mut(g.targets()),
+                               mut(g.weights()));
+  DistanceMatrix result(g.num_vertices(), out);
+  if (out[0] == 1) return std::nullopt;  // negative cycle
   return result;
 }
 

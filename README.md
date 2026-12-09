@@ -1,46 +1,62 @@
 # Verified Pruned Report-and-Run
 
-This repository contains an end-to-end verified LLVM implementation of **Pruned Report-and-Run** (PR&R), the
-all-pairs shortest paths algorithm of Kawarabayashi, Kohara and Masuda
-([arXiv:2612.10885](https://arxiv.org/abs/2612.10885)). It runs in `O(n(n+m))` time on a directed graph with
-non-negative weights. The algorithm is verified for an arbitrary ordered weight type (naturals, integers,
-rationals, reals, …). The generated LLVM code is the 64-bit integer instance of it.
+This repository contains an end-to-end verified LLVM implementation of all-pairs shortest paths based on
+**Pruned Report-and-Run** (PR&R), the algorithm of Kawarabayashi, Kohara and Masuda
+([arXiv:2612.10885](https://arxiv.org/abs/2612.10885)). There is one exported function, `prr_apsp`. It takes
+a directed graph with **signed** 64-bit weights and returns either "negative cycle" or the matrix of
+distance pairs, in `O(n(n+m))` time.
 
-Negative weights are handled by Johnson's reweighting (Section 4.2 of the paper), also verified down to
-LLVM: Bellman–Ford computes a potential or detects a negative cycle, PR&R runs on the reweighted graph,
-and the distances are shifted back. See [Negative weights](#negative-weights-johnsons-reweighting).
+* Negative weights are handled by Johnson's reweighting (Section 4.2 of the paper). Bellman–Ford computes a
+  potential, PR&R runs on the reweighted graph, and the distances are shifted back.
+* Bellman–Ford stops after the first pass that changes nothing. With non-negative weights that is the first
+  pass, so such graphs pay only `O(m)` on top of PR&R and keep PR&R's weight bound.
+* PR&R itself is verified for an arbitrary ordered weight type (naturals, integers, rationals, reals, …).
+  The generated LLVM code is the 64-bit integer instance of it.
 
 The proof is checked in Isabelle2026 with
 [Isabelle/LLVM with Time](https://github.com/oToToT/isabelle_llvm_time). The final theorem is a Hoare triple
-about the generated LLVM code. It covers both the result and an explicit bound on the running time:
+about the generated LLVM code. It covers both the result and an explicit bound on the running time
+(`thys/impl/apsp/PRR_APSP.thy`):
 
 ```isabelle
-theorem (in prr_csr) prr_impl_correct:
+theorem (in apsp_csr) apsp_impl_correct:
   "llvm_htriple
-     ($each_operation (3000 * ((n + 1) * (n + m' + 1)))
-      ** hn_ctxt nat64_assn n ni ** hn_ctxt nat64_assn m' mi ** hn_ctxt nat64_array_assn off offi ** hn_ctxt nat64_array_assn dst dsti ** hn_ctxt nat64_array_assn wt wti)
-     (prr_impl ni mi offi dsti wti)
-     (λr. (EXS mem. ↑((∀s<n. ∀t<n. apsp_out n mem s t = δ s t) ∧ length mem = memory_size n m') ** nat64_array_assn mem r)
-      ** hn_ctxt nat64_assn n ni ** hn_ctxt nat64_assn m' mi ** hn_ctxt nat64_array_assn off offi ** hn_ctxt nat64_array_assn dst dsti ** hn_ctxt nat64_array_assn wt wti)"
+     ($each_operation (3100 * ((n + 1) * (n + mm + 1)))
+      ** hn_ctxt nat64_assn n ni ** hn_ctxt nat64_assn mm mi ** hn_ctxt nat64_array_assn off offi ** hn_ctxt nat64_array_assn dst dsti ** hn_ctxt int64_array_assn wt wti)
+     (apsp_impl ni mi offi dsti wti)
+     (λr. (EXS out. ↑(apsp_result out) ** int64_array_assn out r)
+      ** hn_ctxt nat64_assn n ni ** hn_ctxt nat64_assn mm mi ** hn_ctxt nat64_array_assn off offi ** hn_ctxt nat64_array_assn dst dsti ** hn_ctxt int64_array_assn wt wti)"
+
+lemma (in apsp_csr) apsp_result_iff:
+  "apsp_result out ⟷ length out = 1 + 2 * (n * n) ∧
+     (out ! 0 = 1 ⟷ (∃v d. weighted_graph.has_walk (set ees) ww v v d ∧ fst d < 0)) ∧
+     ((∄v d. weighted_graph.has_walk (set ees) ww v v d ∧ fst d < 0) ⟶
+       (∀s<n. ∀t<n. apsp_entry n out s t = weighted_graph.delta n (set ees) ww s t))"
 ```
 
-(`thys/impl/main/PRR_Main.thy`). Reading it:
+`apsp_impl` is exported as `int64_t *prr_apsp(n, m, off, dst, wt)`. Reading the theorem:
 
 * **Input.** The graph is given in CSR form: `off` has length `n+1`, and the out-edges of `x` are
-  `dst[off[x] ..< off[x+1]]` with weights `wt[...]`. There are `m' = length dst` edges.
-  * The locale `prr_csr` (`thys/impl/memory/PRR_Memory.thy`) states the input conditions: `off` is monotone, targets are
-    `< n`, there are no repeated edges, and the sizes are bounded.
-  * The size bounds are that the memory size `24 + 13n² + 5n + 3m` and `(n+1) · max weight` are both below
-    `2^62`.
-* **Result.** `δ s t` is the lexicographically smallest pair (distance, number of edges) over all paths from
-  `s` to `t`, or `None` if `t` is unreachable (`thys/generic/PRR_Graph.thy`).
-  * The returned array `mem` stores it as follows: `mem[22 + s·n + t]` is the distance and
-    `mem[22 + n² + s·n + t]` is the number of edges plus one, with `0` meaning unreachable. This is the
-    definition `apsp_out`.
-* **Time.** `$each_operation k` is `k` units of each elementary LLVM operation (load, store, add, compare, branch,
-  call, …, malloc per word), so the program executes at most `3000·(n+1)·(n+m+1)` operations of each kind.
-  This is the `O(n(n+m))` bound of the paper, with an explicit constant.
-* The input arrays are left unchanged (`hn_ctxt ... ` appears in both pre- and postcondition).
+  `dst[off[x] ..< off[x+1]]` with signed weights `wt[...]`. There are `mm = length dst` edges.
+  * The locale `apsp_csr` states the input conditions: `off` is monotone, targets are `< n`, and there are no
+    repeated (source, target) pairs. Self-loops are allowed.
+  * Two size bounds: the memory size of PR&R, `24 + 13n² + 5n + 3m`, is below `2^62`, and
+    `(n+1)·(P + n·N) < 2^62`. Here `P` is the largest positive weight and `N` the magnitude of the most
+    negative one (each 0 if there is none). With non-negative weights this is `(n+1)·P < 2^62`, the bound of
+    PR&R itself.
+* **Result.** `out` is an array of `1 + 2n²` signed words.
+  * `out[0]` is 1 exactly when the graph has a closed walk of negative length.
+  * Otherwise `apsp_entry` reads `δ s t` for every pair. This is the lexicographically smallest pair
+    (distance, number of edges) over all walks from `s` to `t`, or `None` if `t` is unreachable
+    (`thys/generic/PRR_Graph.thy`). Without a negative cycle, walks of at most `n` edges suffice, so these
+    are shortest paths.
+  * The encoding: `out[1 + s·n + t]` is the distance and `out[1 + n² + s·n + t]` is the number of edges plus
+    one, with `0` meaning unreachable.
+* **Time.** `$each_operation k` is `k` units of each elementary LLVM operation (load, store, add, compare,
+  branch, call, …, malloc per word). So the program executes at most `3100·(n+1)·(n+m+1)` operations of
+  each kind. This is the `O(n(n+m))` bound of the paper, with an explicit constant, and it includes
+  Bellman–Ford in the worst case.
+* The input arrays are left unchanged (`hn_ctxt ...` appears in both pre- and postcondition).
 
 There is no `sorry` and no `quick_and_dirty` anywhere.
 
@@ -65,7 +81,7 @@ make clean                                     # remove the compiled C++ (keeps 
 ```
 
 The LLVM code is not stored in the repository: it is generated from the proof. `make proof` checks the
-sessions up to `PRR_Johnson`, whose last command, `export_llvm`, writes `build/generated/prr.ll` and the
+sessions up to `PRR_APSP`, whose last command, `export_llvm`, writes `build/generated/prr.ll` and the
 C header `prr.h`. The code is therefore always the one the checked theorems are about. The first run
 also builds the needed part of Isabelle/LLVM with Time (session `PRR_LLVM_Base`): about 8 minutes on 4
 cores, plus the AFP sessions it depends on if they are not built yet. Later runs check only the sessions
@@ -74,7 +90,7 @@ whose theories changed, and rerun the last one (about a minute) to write the cod
 
 ### The C++20 binding
 
-`cpp/include/prr/prr.hpp` and `cpp/src/prr.cpp` wrap the two verified functions:
+`cpp/include/prr/prr.hpp` and `cpp/src/prr.cpp` wrap the verified function:
 
 ```cpp
 #include "prr/prr.hpp"
@@ -82,27 +98,26 @@ whose theories changed, and rerun the last one (about a minute) to write the cod
 std::vector<prr::Edge> edges{{0, 1, 4}, {0, 2, 2}, {2, 1, -3}};   // {from, to, weight}
 auto g = prr::CsrGraph::from_edges(3, edges);                       // O(n + m)
 
-prr::DistanceMatrix d = prr::apsp(g);                    // weights >= 0, otherwise throws
-std::optional<prr::DistanceMatrix> j = prr::johnson(g);  // signed weights; nullopt = negative cycle
-if (j) if (std::optional<prr::DistancePair> p = (*j)(0, 1)) std::cout << p->distance << ' ' << p->edges;
+std::optional<prr::DistanceMatrix> d = prr::apsp(g);                // nullopt = negative cycle
+if (d) if (std::optional<prr::DistancePair> p = (*d)(0, 1)) std::cout << p->distance << ' ' << p->edges;
 ```
 
-`(*j)(s, t)` is the least (distance, number of edges) pair, or `nullopt` if `t` is unreachable from `s`.
+`(*d)(s, t)` is the least (distance, number of edges) pair, or `nullopt` if `t` is unreachable from `s`.
 The binding is not verified, and it is kept small:
 
 * `CsrGraph::from_edges` sorts the edges by source with a counting sort and keeps the lightest of parallel
-  edges, which does not change any distance pair. The theorems need distinct (source, target) pairs.
-  Self-loops are kept: the theorems allow them, and a negative one is a negative cycle.
-* `apsp` and `johnson` check the size and weight bounds of the theorems exactly, with 128-bit arithmetic,
-  and throw `prr::precondition_error` instead of calling the verified code when one fails.
-* `DistanceMatrix` owns the array returned by the verified code and decodes it (`apsp_out`, `johnson_out`). The
-  input arrays are passed without copies: the theorems state that they are not changed.
+  edges, which does not change any distance pair. The theorem needs distinct (source, target) pairs.
+  Self-loops are kept: the theorem allows them, and a negative one is a negative cycle.
+* `apsp` checks the size and weight bounds of the theorem exactly, with 128-bit arithmetic. If one fails,
+  it throws `prr::precondition_error` instead of calling the verified code.
+* `DistanceMatrix` owns the array returned by the verified code and decodes it (`apsp_entry`). The input
+  arrays are passed without copies: the theorem states that they are not changed.
 * The runtime functions that the generated code calls (`isabelle_llvm_calloc`, …) are defined in
   `cpp/src/prr.cpp`.
 
-The CLI `build/prr [--johnson] [FILE]` reads a graph from `FILE` or stdin and prints the distance matrix
-(`inf` for unreachable). The format is `n m` followed by `m` lines `u v w`, with 0-based vertices. With
-`--johnson` the weights may be negative, and the output is `negative cycle` or the matrix.
+The CLI `build/prr [FILE]` reads a graph from `FILE` or stdin. The format is `n m` followed by `m` lines
+`u v w`, with 0-based vertices and signed weights. It prints `negative cycle` or the distance matrix, with
+`inf` for unreachable.
 
 ### Tests and benchmark
 
@@ -116,26 +131,34 @@ The CLI `build/prr [--johnson] [FILE]` reads a graph from `FILE` or stdin and pr
 
 * Hand-written cases: the empty graph, self-loops, parallel edges, ties broken by the number of edges,
   unreachable vertices, zero cycles, and negative cycles, including ones not reachable from vertex 0.
-* Every precondition check of the binding, including weights exactly at the bound.
+* Every precondition check of the binding, including weights exactly at the bound, with positive, negative
+  and mixed weights.
+* A dense graph of heavy negative weights, on which Bellman–Ford would leave the 64-bit range without
+  stopping at the floor (see [Signed weights](#signed-weights)).
 * 432 random graphs. These include non-negative weights with many ties, signed weights shifted by a
   random potential, and arbitrary small signed weights where negative cycles are common. On each graph the
-  verified code must agree with Dijkstra, the reference PR&R, Floyd–Warshall and the reference Johnson.
+  verified code must agree with Dijkstra, the reference PR&R, Floyd–Warshall and the reference Johnson, and
+  must report a negative cycle exactly when there is one.
 
 The test also passes under ASan/UBSan and valgrind.
 
-`cpp/bench/prr_bench.cpp` prints the median time over 3 runs, in ms, on random graphs with weights in
-`0..1000`. On one core of the build container:
+`cpp/bench/prr_bench.cpp` prints the median time in ms on random graphs, for the verified `prr::apsp` on
+non-negative weights in `0..1000` and on signed weights (non-negative weights shifted by a random potential,
+so there is no negative cycle). On one core of the build container (median of 3 runs; of 5 for `n = 1000`):
 
-|    n |      m | CSR  | verified `apsp` | reference PR&R | Dijkstra | verified `johnson` | reference Johnson |
-|-----:|-------:|-----:|----------------:|---------------:|---------:|-------------------:|------------------:|
-|  250 |   2500 | 0.01 |              22 |             19 |       11 |                 21 |                18 |
-|  500 |   5000 | 0.03 |             165 |            130 |       57 |                151 |               147 |
-|  500 |  50000 | 0.45 |             706 |            664 |      142 |                599 |               519 |
-| 1000 |  10000 | 0.06 |            1015 |            935 |      214 |               1011 |               829 |
-| 1000 | 100000 | 1.27 |            3665 |           3399 |      649 |               3832 |              3428 |
+|    n |      m | CSR  | `apsp`, w ≥ 0 | reference PR&R | Dijkstra | `apsp`, signed w | reference Johnson |
+|-----:|-------:|-----:|--------------:|---------------:|---------:|-----------------:|------------------:|
+|  250 |   2500 | 0.01 |            19 |             16 |       10 |               16 |                15 |
+|  500 |   5000 | 0.03 |           119 |             99 |       46 |              111 |                95 |
+|  500 |  50000 | 0.34 |           499 |            487 |      133 |              494 |               483 |
+| 1000 |  10000 | 0.06 |           997 |            835 |      208 |              950 |               830 |
+| 1000 | 100000 | 1.88 |          3463 |           3175 |      664 |             3478 |              3207 |
 
-The verified code is within about 10% of the hand-written reference PR&R. The binding's own work (CSR
-construction and checks) is negligible.
+The verified code is within about 10–20% of the hand-written reference PR&R, and the timings vary by about
+as much between runs. On these graphs signed weights cost about the same as non-negative ones: Bellman–Ford is
+`O(nm)` in the worst case, but it stops at the first pass that changes nothing (on non-negative weights, the
+first pass), and it is a small part of the time here. The
+binding's own work (CSR construction and checks) is negligible.
 
 Dijkstra is still 3–6× faster on these graphs. PR&R is optimal in the *path-comparison* model: it uses
 `O(n(n+m))` additions and comparisons, against `O(nm + n² log n)` for Dijkstra. On random graphs, however,
@@ -156,7 +179,7 @@ The input format was chosen to match the algorithm, and it also costs nothing in
   vertex are contiguous, so the scans in Settle and Initial Report read memory sequentially. The running
   time is dominated by the `n × n` matrices anyway.
 * **Conversion.** CSR is cheap to build: `CsrGraph::from_edges` converts an edge list in `O(n + m)`, which
-  is under 1.3 ms for `m = 100000` in the benchmark above.
+  takes about 2 ms for `m = 100000` in the benchmark above.
 
 ## Repository layout
 
@@ -166,8 +189,8 @@ thys/                     Isabelle theories (sessions in thys/ROOT, thys/generic
   impl/memory/            PRR_Memory: the memory layout of the implementation
   impl/base/              PRR_Impl_Base: costs, memory access, reading and writing the state
   impl/core/              PRR_Core: the phases of the algorithm as NREST programs, refined to LLVM
-  impl/main/              PRR: the complete program and the final triple prr_impl_correct
-  impl/johnson/           PRR_Johnson: Bellman–Ford and reweighting, johnson_impl_correct, export_llvm
+  impl/main/              PRR: the complete PR&R program for non-negative weights, prr_impl_correct
+  impl/apsp/              PRR_APSP: Bellman–Ford and reweighting around it, apsp_impl_correct, export_llvm
   llvm_base/              PRR_LLVM_Base: the needed part of Isabelle/LLVM with Time (linked as thys/)
 cpp/
   include/prr/prr.hpp     the C++20 binding (public header)
@@ -196,14 +219,14 @@ build/                    generated: build/generated/prr.ll and prr.h, objects, 
 | `thys/impl/core/PRR_Setup.thy` | Allocating and initialising the memory from the CSR input |
 | `thys/impl/core/PRR_Loops.thy` | Settle and Relax loops, potential bookkeeping |
 | `thys/impl/core/PRR_Rounds.thy` | Initial Report, Additional Report, Run, the round loop, initialisation |
-| `thys/impl/main/PRR_Main.thy` | The complete program, its specification and the final Hoare triple |
-| `thys/impl/johnson/PRR_Johnson_Impl.thy` | Signed 64-bit Bellman–Ford, check, reweighting, call of PR&R, output; the triple `johnson_impl_correct` and the LLVM export of both functions |
+| `thys/impl/main/PRR_Main.thy` | The complete PR&R program on non-negative weights and its Hoare triple `prr_impl_correct` |
+| `thys/impl/apsp/PRR_APSP.thy` | Signed 64-bit Bellman–Ford with early exits, check, reweighting, call of PR&R, output; the final triple `apsp_impl_correct` and the LLVM export |
 
 Each phase of the algorithm is specified with the cost `K + ψ(before) − ψ(after)`, where `ψ` is a weighted
 sum of the potential functions in `thys/generic/PRR_Abstract.thy`. The costs telescope over the run, so the
 total is bounded by the initial potential plus `O(n + m)` per round. `ψ` is at most `700·n² + 1150·n·m`
 initially. [`docs/proof-design.md`](docs/proof-design.md) explains the invariants, the potential that
-replaces the paper's Lemma 9, and the memory layout.
+replaces the paper's Lemma 9, the memory layout, and the early exits of Bellman–Ford.
 
 ### Names in the theories
 
@@ -262,9 +285,10 @@ monotone. The edge weights must be non-negative. `nat`, `int`, `rat` and `real` 
   on a real RAM. `corollary prr_real` states the real instance explicitly.
 * **The compiled code.** The LLVM program implements the same elementary steps (`relax`, `offer`,
   `settle`, …). Its proof (sessions `PRR_Memory` … `PRR`) uses the `nat` instance of the generic theory, with
-  weights stored as 64-bit words. The bounds in `prr_csr` make sure that no sum overflows. The final
-  triple `prr_impl_correct` is therefore the generic correctness theorem specialised to 64-bit integers.
-  Its cost bound counts every LLVM instruction, including address arithmetic.
+  weights stored as 64-bit words. The bounds in `prr_csr` make sure that no sum overflows. Its triple
+  `prr_impl_correct` is therefore the generic correctness theorem specialised to 64-bit integers, and
+  `apsp_impl_correct` builds on it for signed weights. The cost bounds count every LLVM instruction,
+  including address arithmetic.
 * **Other machine types.** Another exact type would be a new instance of the same generic theory, for
   example 32-bit integers, fixed-point numbers, or exact rationals (with a big-number library). Getting
   code for it means changing the layout in `PRR_Memory.thy` to store weights of that type. The algorithmic
@@ -277,7 +301,7 @@ monotone. The edge weights must be non-negative. `nat`, `int`, `rat` and `real` 
   The theorem says nothing about such inputs. Doubles that hold integers below `2^53` are exact, so that
   case is the integer instance.
 
-## Negative weights: Johnson's reweighting
+## Signed weights
 
 The generic theory `thys/generic/PRR_Johnson.thy` works for any `linordered_ab_group_add` (integers,
 rationals, reals). For a potential `h`, the reweighted graph has weights `w x t + h x - h t`. A potential
@@ -292,55 +316,31 @@ is *feasible* if all reweighted weights are non-negative. The theory proves:
 * For the whole algorithm `johnson`, `johnson = None ⟷ negative_cycle`. Otherwise it returns the distance pairs
   `δ` of the original graph (`johnson_None`, `johnson_Some`).
 
-Without a negative cycle, `δ` is still the least (distance, edges) pair over all walks, and walks of at most
-`n` edges suffice.
-
-The LLVM function `prr_johnson` (`thys/impl/johnson/PRR_Johnson_Impl.thy`) takes the CSR graph with
-**signed** 64-bit weights. It runs these steps:
+The LLVM function `prr_apsp` runs these steps:
 
 1. Compute the source vertex of every edge.
-2. Run `n` rounds of Bellman–Ford, relaxing the edges in CSR order.
-3. Check whether any edge can still be relaxed.
-4. If one can, return with a negative-cycle flag.
-5. Otherwise reweight the edges to natural numbers, call the verified `prr_apsp` code on them and shift the
-   result back.
+2. Run Bellman–Ford from the zero potential, relaxing the edges in CSR order, with two early exits:
+   * **No change.** After a pass that changes nothing, stop. The potential is a fixpoint, so it equals the
+     one after `n` passes. With non-negative weights this happens after the first pass.
+   * **Floor.** If a relaxation would set a value below `-2^62`, stop and report a negative cycle. Every
+     value is the length of some walk. Without a negative cycle, a walk with at most `n` edges is no longer,
+     and its length is at least `-n·N`, which the precondition keeps above `-2^62`.
+3. Check whether any edge can still be relaxed. If one can, report a negative cycle.
+4. Otherwise reweight the edges to natural numbers, run the verified PR&R program (`prr_impl_correct`) on
+   them, and shift the result back.
 
-```isabelle
-theorem (in johnson_csr) johnson_impl_correct:
-  "llvm_htriple
-     ($each_operation (3100 * ((n + 1) * (n + mm + 1)))
-      ** hn_ctxt nat64_assn n ni ** hn_ctxt nat64_assn mm mi ** hn_ctxt nat64_array_assn off offi ** hn_ctxt nat64_array_assn dst dsti ** hn_ctxt int64_array_assn wt wti)
-     (johnson_impl ni mi offi dsti wti)
-     (λr. (EXS out. ↑(johnson_result out) ** int64_array_assn out r)
-      ** hn_ctxt nat64_assn n ni ** hn_ctxt nat64_assn mm mi ** hn_ctxt nat64_array_assn off offi ** hn_ctxt nat64_array_assn dst dsti ** hn_ctxt int64_array_assn wt wti)"
-
-lemma (in johnson_csr) johnson_result_iff:
-  "johnson_result out ⟷ length out = 1 + 2 * (n * n) ∧
-     (out ! 0 = 1 ⟷ (∃v d. weighted_graph.has_walk (set ees) ww v v d ∧ fst d < 0)) ∧
-     ((∄v d. weighted_graph.has_walk (set ees) ww v v d ∧ fst d < 0) ⟶
-       (∀s<n. ∀t<n. johnson_out n out s t = weighted_graph.delta n (set ees) ww s t))"
-```
-
-* **Output.** `int64_array_assn` is an array of signed 64-bit words.
-  * `out[0]` is 1 exactly when the graph has a closed walk of negative length.
-  * Otherwise `out[1 + s·n + t]` is the distance and `out[1 + n² + s·n + t]` is the number of edges plus one,
-    with 0 meaning unreachable. This is `johnson_out`.
-* **Input conditions.** The locale `johnson_csr` has the same CSR conditions as `prr_csr` (self-loops are
-  allowed).
-  * The memory size of PR&R must be below `2^62`.
-  * The weights must satisfy `(n+1)·(n·m + n + 1)·max|w| < 2^62`.
-  * With these bounds no signed operation overflows: every intermediate Bellman–Ford value stays within
-    `n·m·max|w|`. Without a negative cycle the potential is at least `-n·max|w|`, so the reweighted
-    weights fit the bound of `prr_csr`. All of this is proved, not assumed.
-* **Time.** At most `3100·(n+1)·(n+m+1)` of each elementary operation, so `O(n(n+m))`. Bellman–Ford itself
-  costs `O(nm)` and fits in the same bound.
+Because of the floor, the stored values always stay in `[-2^62, 0]`, and no signed operation can overflow.
+Without a negative cycle the potential is at least `-n·N`, so the reweighted weights are at most `P + n·N`.
+The precondition `(n+1)·(P + n·N) < 2^62` is exactly what PR&R needs for them. All of this is proved, not
+assumed. Bellman–Ford costs `O(nm)` in the worst case and fits in the `3100·(n+1)·(n+m+1)` bound.
 
 ## Scope
 
-* Negative weights are covered by Johnson's reweighting (above). For the matrix of distance pairs, a
-  negative cycle anywhere in the graph is reported as such; per-pair distances `-∞` are not computed.
+* A negative cycle anywhere in the graph is reported as such; per-pair distances `-∞` are not computed.
 * The result is the matrix of distance pairs. Internally the algorithm also maintains the predecessor
   matrix `P`; its correctness is proved in `final_correct` but not stated in the final triple.
+* Only `prr_apsp` is exported. Non-negative inputs go through the same function; its first Bellman–Ford
+  pass changes nothing, and the bound reduces to PR&R's own.
 * The trusted base is the Isabelle kernel, the Isabelle/LLVM code generator (shallow embedding to LLVM
   text), the LLVM compiler, and the C++ binding (CSR construction, bound checks, decoding of the
   result), which is tested but not verified.

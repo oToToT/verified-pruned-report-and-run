@@ -1,9 +1,8 @@
-// prr [--johnson] [FILE]
+// prr [FILE]
 //
-// Reads a graph ("n m", then m lines "u v w" with 0-based vertices) from FILE or stdin
-// and prints the distance matrix computed by the verified code, one row per source
-// ("inf" for unreachable). With --johnson the weights may be negative; then the output
-// is either "negative cycle" or the distance matrix.
+// Reads a graph ("n m", then m lines "u v w" with 0-based vertices and signed weights)
+// from FILE or stdin and prints either "negative cycle" or the distance matrix computed
+// by the verified code, one row per source ("inf" for unreachable).
 #include <cstdio>
 #include <exception>
 #include <fstream>
@@ -51,16 +50,13 @@ void print(const prr::DistanceMatrix& d) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  bool johnson = false;
   const char* file = nullptr;
   for (int i = 1; i < argc; ++i) {
     const std::string_view arg = argv[i];
-    if (arg == "--johnson")
-      johnson = true;
-    else if (file == nullptr && !arg.starts_with("--"))
+    if (file == nullptr && !arg.starts_with("-")) {
       file = argv[i];
-    else {
-      std::cerr << "usage: prr [--johnson] [FILE]\n";
+    } else {
+      std::cerr << "usage: prr [FILE]\n";
       return 2;
     }
   }
@@ -74,9 +70,7 @@ int main(int argc, char** argv) {
       in = read_graph(std::cin);
     }
     const auto g = prr::CsrGraph::from_edges(in.n, in.edges);
-    if (!johnson) {
-      print(prr::apsp(g));
-    } else if (const auto d = prr::johnson(g)) {
+    if (const auto d = prr::apsp(g)) {
       print(*d);
     } else {
       std::cout << "negative cycle\n";

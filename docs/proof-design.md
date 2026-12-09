@@ -102,3 +102,37 @@ Every elementary step on the array is proved to act on `alpha mem` as the corres
 abstract step, so the invariants above transfer to the LLVM code. The array has
 `memory_size n m = 24 + 13n² + 5n + 3m` words, so the space is `O(n² + m)`, and the
 result is read directly from regions 0 and 1 (`apsp_out`).
+
+## Signed weights (`thys/impl/apsp/PRR_APSP.thy`)
+
+The exported function `prr_apsp` wraps the PR&R program in Johnson's reweighting:
+Bellman–Ford computes a potential `h`, a check decides whether `h` is feasible, and if
+it is, PR&R runs on the weights `w x t + h x - h t` and the distances are shifted back.
+The algorithmic facts (reweighting preserves distance pairs, `n` rounds of Bellman–Ford
+give a feasible potential iff there is no negative cycle) are proved once for every
+ordered group in `thys/generic/PRR_Johnson.thy`. The implementation adds two early
+exits to Bellman–Ford, and both are proved not to change the result.
+
+* **A pass that changes nothing.** The pass loop records whether some relaxation
+  succeeded. If none did, the potential after `r` passes equals the one after `r + 1`
+  passes, so it is a fixpoint and equals the potential after `n` passes
+  (`rounds_fixpoint`). The loop then jumps to `r = n`. With non-negative weights the zero
+  potential is already a fixpoint, so Bellman–Ford costs one pass, `O(m)`.
+* **A value below the floor `-2^62`.** Every value Bellman–Ford computes is the length of
+  some walk (`bellman_ford_partial_walk`). Without a negative cycle, that walk can be
+  replaced by one with at most `n` edges that is no longer (`has_walk_short'`), whose
+  length is at least `-n·N` for `N` the magnitude of the most negative weight. The
+  precondition makes `n·N < 2^62`, so a candidate below `-2^62` proves a negative cycle
+  (`floor_negative_cycle`). The program then stops and reports one, without storing
+  the value.
+
+The invariant of a pass (`pass_invariant`) is therefore: the stored potential stays in
+`[-2^62, 0]`; if the floor was hit, there is a negative cycle; otherwise the stored
+potential is exactly Bellman–Ford's after `r` full passes and `j` relaxations, and it
+equals the potential at the start of the pass unless a relaxation succeeded.
+
+Because the stored values never leave `[-2^62, 0]`, no relaxation, check or reweighting
+can overflow a signed 64-bit word, whatever the number of passes. The precondition only
+has to cover the reweighted graph that PR&R sees. Its weights are at most `P + n·N`,
+where `P` is the largest positive weight, so the bound is `(n+1)·(P + n·N) < 2^62`.
+Without negative weights this is `(n+1)·P < 2^62`, the precondition of PR&R itself.
