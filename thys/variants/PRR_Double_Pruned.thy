@@ -1614,9 +1614,80 @@ next
   then show ?case using Cons.IH[OF I' Cons.prems(4)] Cons.prems(5) by simp
 qed
 
-lemma additional_report_step_dp_on_Phi:
+lemma Phi_stack_offer_dp: "s < n \<Longrightarrow> Phi_stack (fst (offer_dp s t X)) \<le> Suc (Phi_stack (fst X))"
+proof (cases rule: offer_dp_cases[of s t X])
+  case nop then show ?thesis by simp
+next
+  case (push d)
+  assume sn: "s < n"
+  have "(\<Sum>j<n. length (stack (fst (offer_dp s t X)) j)) + 0 \<le> (\<Sum>j<n. (if j = s then Suc (length (stack (fst X) j)) else length (stack (fst X) j)))"
+    by (rule sum_lessThan_point[OF sn]) (use push(4) in \<open>auto simp: length_removeAll_less_eq\<close>)
+  also have "\<dots> = Suc (\<Sum>j<n. length (stack (fst X) j))"
+    using sn by (simp add: sum.distrib[symmetric] if_distrib sum.If_cases Int_absorb1)
+      (metis Diff_eq finite_lessThan lessThan_iff sum.remove)
+  finally show ?thesis by (simp add: Phi_stack_def)
+qed
+
+lemma offer_dp_Phi_other[simp]:
+  "Phi_settle (fst (offer_dp s t X)) = Phi_settle (fst X)" "Phi_pointer (fst (offer_dp s t X)) = Phi_pointer (fst X)"
+  by (simp_all add: Phi_settle_def Phi_pointer_def offer_dp_frame)
+
+
+lemma try_dp_Phi:
+  assumes "s < n"
+  shows "Phi_stack (fst (try_dp s x t e X)) \<le> Suc (Phi_stack (fst X))"
+    "Phi_settle (fst (try_dp s x t e X)) = Phi_settle (fst X)" "Phi_pointer (fst (try_dp s x t e X)) = Phi_pointer (fst X)"
+proof -
+  have "Phi_stack (fst (try_dp s x t e X)) \<le> Suc (Phi_stack (fst X)) \<and> Phi_settle (fst (try_dp s x t e X)) = Phi_settle (fst X)
+    \<and> Phi_pointer (fst (try_dp s x t e X)) = Phi_pointer (fst X)"
+  proof (cases rule: try_dp_cases[of s x t e X])
+    case skip then show ?thesis by simp
+  next
+    case (go Y)
+    have eq: "Phi_stack (fst Y) = Phi_stack (fst X)" "Phi_settle (fst Y) = Phi_settle (fst X)" "Phi_pointer (fst Y) = Phi_pointer (fst X)"
+      using go(2) by (auto simp: Phi_stack_def Phi_settle_def Phi_pointer_def relax_frame)
+    show ?thesis unfolding go(1) using Phi_stack_offer_dp[OF assms, of t Y] eq by simp
+  qed
+  then show "Phi_stack (fst (try_dp s x t e X)) \<le> Suc (Phi_stack (fst X))"
+    "Phi_settle (fst (try_dp s x t e X)) = Phi_settle (fst X)" "Phi_pointer (fst (try_dp s x t e X)) = Phi_pointer (fst X)"
+    by auto
+qed
+
+lemma fold_try_dp_Phi_other:
+  assumes "set ss \<subseteq> {..<n}"
+  shows "Phi_stack (fst (fold (\<lambda>s. try_dp s x t None) ss X)) \<le> Phi_stack (fst X) + length ss"
+    "Phi_settle (fst (fold (\<lambda>s. try_dp s x t None) ss X)) = Phi_settle (fst X)"
+    "Phi_pointer (fst (fold (\<lambda>s. try_dp s x t None) ss X)) = Phi_pointer (fst X)"
+  using assms
+proof (induction ss arbitrary: X)
+  case Nil
+  { case 1 then show ?case by simp }
+  { case 2 then show ?case by simp }
+  { case 3 then show ?case by simp }
+next
+  case (Cons a ss)
+  { case 1
+    have "a < n" using 1 by simp
+    note T = try_dp_Phi[OF this, of x t None X]
+    show ?case using Cons.IH(1)[of "try_dp a x t None X"] 1 T(1) by simp }
+  { case 2
+    have "a < n" using 2 by simp
+    note T = try_dp_Phi[OF this, of x t None X]
+    show ?case using Cons.IH(2)[of "try_dp a x t None X"] 2 T(2) by simp }
+  { case 3
+    have "a < n" using 3 by simp
+    note T = try_dp_Phi[OF this, of x t None X]
+    show ?case using Cons.IH(3)[of "try_dp a x t None X"] 3 T(3) by simp }
+qed
+
+lemma additional_report_step_dp_on_Phi':
   assumes I: "inv_report_dp_on A m X" and Q: "queue (fst X) \<noteq> []"
-  shows "Phi_scan_dp (additional_report_step_dp_on A X) < Phi_scan_dp X"
+  defines "k \<equiv> length (sources_via (fst X) (parent (fst X) (hd (queue (fst X))) (hd (stack (fst X) (hd (queue (fst X))))))
+    (hd (queue (fst X))))"
+  shows "Phi_scan_dp (additional_report_step_dp_on A X) + Suc k \<le> Phi_scan_dp X"
+    "Phi_stack (fst (additional_report_step_dp_on A X)) \<le> Phi_stack (fst X) + k"
+    "Phi_settle (fst (additional_report_step_dp_on A X)) = Phi_settle (fst X)"
+    "Phi_pointer (fst (additional_report_step_dp_on A X)) = Phi_pointer (fst X)"
 proof -
   obtain st a where X: "X = (st, a)" by (cases X)
   define u where "u = hd (queue st)"
@@ -1678,9 +1749,23 @@ proof -
     have tlsub: "set (tl (queue st)) \<subseteq> set (queue st)" by (cases "queue st") auto
     show "inv_queue_dp (st1, a)" using IQ tlsub by (auto simp: inv_queue_dp_def st1_def distinct_tl)
   qed
-  moreover have "set ss \<subseteq> {..<n}" using D(5) by (auto simp: inv_sources_via_def X ss_def)
-  ultimately show ?thesis unfolding res using fold_try_dp_Phi[OF X1 DT(2)] by fastforce
+  moreover have ssn: "set ss \<subseteq> {..<n}" using D(5) by (auto simp: inv_sources_via_def X ss_def)
+  moreover have kk: "k = length (sources_via st x u)" by (simp add: k_def X u_def t_def x_def)
+  ultimately show "Phi_scan_dp (additional_report_step_dp_on A X) + Suc k \<le> Phi_scan_dp X"
+    unfolding res using fold_try_dp_Phi[OF X1 DT(2)] by fastforce
+  have lss: "length ss \<le> k" by (simp add: ss_def kk)
+  note FO = fold_try_dp_Phi_other[OF ssn, of x t "(st1, a)"]
+  show "Phi_stack (fst (additional_report_step_dp_on A X)) \<le> Phi_stack (fst X) + k"
+    unfolding res using FO(1) lss by (simp add: X st1_def Phi_stack_def)
+  show "Phi_settle (fst (additional_report_step_dp_on A X)) = Phi_settle (fst X)"
+    "Phi_pointer (fst (additional_report_step_dp_on A X)) = Phi_pointer (fst X)"
+    unfolding res using FO(2,3) by (simp_all add: X st1_def Phi_settle_def Phi_pointer_def)
 qed
+
+lemma additional_report_step_dp_on_Phi:
+  assumes I: "inv_report_dp_on A m X" and Q: "queue (fst X) \<noteq> []"
+  shows "Phi_scan_dp (additional_report_step_dp_on A X) < Phi_scan_dp X"
+  using additional_report_step_dp_on_Phi'(1)[OF I Q] by simp
 
 lemma report_dp_on_correct:
   assumes I: "inv_report_dp_on A 0 X"
@@ -2261,50 +2346,90 @@ qed
 lemma Phi_pointer_settle_dp[simp]: "Phi_pointer (settle_dp v x st) = Phi_pointer st"
   by (simp add: Phi_pointer_def settle_dp_simps)
 
-lemma Phi_stack_offer_dp: "s < n \<Longrightarrow> Phi_stack (fst (offer_dp s t X)) \<le> Suc (Phi_stack (fst X))"
-proof (cases rule: offer_dp_cases[of s t X])
-  case nop then show ?thesis by simp
-next
-  case (push d)
-  assume sn: "s < n"
-  have "(\<Sum>j<n. length (stack (fst (offer_dp s t X)) j)) + 0 \<le> (\<Sum>j<n. (if j = s then Suc (length (stack (fst X) j)) else length (stack (fst X) j)))"
-    by (rule sum_lessThan_point[OF sn]) (use push(4) in \<open>auto simp: length_removeAll_less_eq\<close>)
-  also have "\<dots> = Suc (\<Sum>j<n. length (stack (fst X) j))"
-    using sn by (simp add: sum.distrib[symmetric] if_distrib sum.If_cases Int_absorb1)
-      (metis Diff_eq finite_lessThan lessThan_iff sum.remove)
-  finally show ?thesis by (simp add: Phi_stack_def)
-qed
-
-lemma offer_dp_Phi_other[simp]:
-  "Phi_settle (fst (offer_dp s t X)) = Phi_settle (fst X)" "Phi_pointer (fst (offer_dp s t X)) = Phi_pointer (fst X)"
-  by (simp_all add: Phi_settle_def Phi_pointer_def offer_dp_frame)
-
-lemma try_dp_Phi:
-  assumes "s < n"
-  shows "Phi_stack (fst (try_dp s x t e X)) \<le> Suc (Phi_stack (fst X))"
-    "Phi_settle (fst (try_dp s x t e X)) = Phi_settle (fst X)" "Phi_pointer (fst (try_dp s x t e X)) = Phi_pointer (fst X)"
-proof -
-  have "Phi_stack (fst (try_dp s x t e X)) \<le> Suc (Phi_stack (fst X)) \<and> Phi_settle (fst (try_dp s x t e X)) = Phi_settle (fst X)
-    \<and> Phi_pointer (fst (try_dp s x t e X)) = Phi_pointer (fst X)"
-  proof (cases rule: try_dp_cases[of s x t e X])
-    case skip then show ?thesis by simp
-  next
-    case (go Y)
-    have eq: "Phi_stack (fst Y) = Phi_stack (fst X)" "Phi_settle (fst Y) = Phi_settle (fst X)" "Phi_pointer (fst Y) = Phi_pointer (fst X)"
-      using go(2) by (auto simp: Phi_stack_def Phi_settle_def Phi_pointer_def relax_frame)
-    show ?thesis unfolding go(1) using Phi_stack_offer_dp[OF assms, of t Y] eq by simp
-  qed
-  then show "Phi_stack (fst (try_dp s x t e X)) \<le> Suc (Phi_stack (fst X))"
-    "Phi_settle (fst (try_dp s x t e X)) = Phi_settle (fst X)" "Phi_pointer (fst (try_dp s x t e X)) = Phi_pointer (fst X)"
-    by auto
-qed
-
 lemma Phi_scan_dp_le_empty: "(\<And>x u. sources_via (fst X) x u = []) \<Longrightarrow> Phi_scan_dp X \<le> n * m"
 proof -
   assume "\<And>x u. sources_via (fst X) x u = []"
   then have "Phi_scan_dp X \<le> (\<Sum>u<n. \<Sum>e<m. 1)" unfolding Phi_scan_dp_def by (intro sum_mono) auto
   then show ?thesis by simp
 qed
+
+lemma Phi_scan_dp_pointer[simp]: "Phi_scan_dp (st\<lparr>edge_pointer := P\<rparr>, a) = Phi_scan_dp (st, a)"
+  by (simp add: Phi_scan_dp_def available_dp_def Let_def cong: if_cong)
+
+lemma stack_sorted_dp_pointer[simp]: "stack_sorted_dp (st\<lparr>edge_pointer := P\<rparr>, a) s = stack_sorted_dp (st, a) s"
+  by (simp add: stack_sorted_dp_def)
+
+lemma deliver_dp_eq: "\<exists>x. deliver_dp e s u t X = try_dp s x t (Some e) X"
+  by (auto simp: deliver_dp_def)
+
+lemma initial_report_dp_on_Phi:
+  fixes A :: "nat \<Rightarrow> bool"
+  assumes H: "stack_sorted_dp X (fst (es!j))" and P: "inv_edge_pointer (fst X)" and lenu: "length (settled_order (fst X) (snd (es!j))) \<le> n"
+    and j: "j < m"
+  defines "p0 \<equiv> edge_pointer (fst X) j"
+    and "p \<equiv> (if A (fst (es!j)) then skip_settled (fst X) (fst (es!j)) (snd (es!j)) (edge_pointer (fst X) j)
+      else edge_pointer (fst X) j)"
+  shows "Phi_pointer (fst (initial_report_dp_on A j X)) + (p - p0) = Phi_pointer (fst X)"
+    "Phi_scan_dp (initial_report_dp_on A j X) \<le> Phi_scan_dp X"
+    "Phi_stack (fst (initial_report_dp_on A j X)) \<le> Suc (Phi_stack (fst X))"
+    "Phi_settle (fst (initial_report_dp_on A j X)) = Phi_settle (fst X)"
+    "p0 \<le> p" "p \<le> n"
+proof -
+  obtain st a where X: "X = (st, a)" by (cases X)
+  define s where "s = fst (es!j)"
+  define u where "u = snd (es!j)"
+  have sn: "s < n" and un: "u < n" using es_nth_V[OF j] by (auto simp: s_def u_def)
+  have P0: "p0 \<le> length (settled_order st u)" using P j by (auto simp: inv_edge_pointer_def p0_def u_def X)
+  note SK = skip_settled_props[OF P0, of s, folded p0_def]
+  have lenu': "length (settled_order st u) \<le> n" using lenu by (simp add: u_def X)
+  have p0e: "p0 = edge_pointer st j" by (simp add: p0_def X)
+  have pp: "p = (if A s then skip_settled st s u p0 else p0)" unfolding p_def p0e s_def u_def X by simp
+  show "p0 \<le> p" "p \<le> n" using SK(1,2) lenu' P0 unfolding pp by auto
+  show "Phi_pointer (fst (initial_report_dp_on A j X)) + (p - p0) = Phi_pointer (fst X)"
+    "Phi_scan_dp (initial_report_dp_on A j X) \<le> Phi_scan_dp X"
+    "Phi_stack (fst (initial_report_dp_on A j X)) \<le> Suc (Phi_stack (fst X))"
+    "Phi_settle (fst (initial_report_dp_on A j X)) = Phi_settle (fst X)"
+  proof -
+    have "Phi_pointer (fst (initial_report_dp_on A j X)) + (p - p0) = Phi_pointer (fst X)
+      \<and> Phi_scan_dp (initial_report_dp_on A j X) \<le> Phi_scan_dp X
+      \<and> Phi_stack (fst (initial_report_dp_on A j X)) \<le> Suc (Phi_stack (fst X))
+      \<and> Phi_settle (fst (initial_report_dp_on A j X)) = Phi_settle (fst X)"
+    proof (cases "A s")
+      case False
+      then show ?thesis by (simp add: initial_report_dp_on_def X s_def pp)
+    next
+      case True
+      define q where "q = skip_settled st s u p0"
+      have pq: "p = q" using True by (simp add: pp q_def)
+      define st1 where "st1 = st\<lparr>edge_pointer := (edge_pointer st)(j := q)\<rparr>"
+      have res: "initial_report_dp_on A j X = (if q < length (settled_order st u) then deliver_dp j s u (settled_order st u ! q) (st1, a)
+          else if stack st u \<noteq> [] then deliver_dp j s u (hd (stack st u)) (st1, a) else (st1, a))"
+        using True by (simp add: initial_report_dp_on_def Let_def X s_def u_def q_def p0e st1_def)
+      have H1: "stack_sorted_dp (st1, a) s" using H by (simp add: st1_def X s_def)
+      have T: "Phi_pointer (fst (try_dp s x t (Some j) (st1, a))) = Phi_pointer st1
+          \<and> Phi_scan_dp (try_dp s x t (Some j) (st1, a)) \<le> Phi_scan_dp (st1, a)
+          \<and> Phi_stack (fst (try_dp s x t (Some j) (st1, a))) \<le> Suc (Phi_stack st1)
+          \<and> Phi_settle (fst (try_dp s x t (Some j) (st1, a))) = Phi_settle st1" for x t
+        using try_dp_Phi[OF sn, of x t "Some j" "(st1, a)"] Phi_scan_dp_try[OF H1] by simp
+      have D: "Phi_pointer (fst (deliver_dp j s u t (st1, a))) = Phi_pointer st1
+          \<and> Phi_scan_dp (deliver_dp j s u t (st1, a)) \<le> Phi_scan_dp (st1, a)
+          \<and> Phi_stack (fst (deliver_dp j s u t (st1, a))) \<le> Suc (Phi_stack st1)
+          \<and> Phi_settle (fst (deliver_dp j s u t (st1, a))) = Phi_settle st1" for t
+        using deliver_dp_eq[of j s u t "(st1, a)"] T by metis
+      have ptr: "Phi_pointer st1 + (q - p0) = Phi_pointer st"
+        unfolding Phi_pointer_def st1_def
+        by (simp, rule sum_lessThan_point_eq[OF j]) (use SK(1,2) lenu' P0 p0_def in \<open>auto simp: q_def X\<close>)
+      have o: "Phi_scan_dp (st1, a) = Phi_scan_dp X" "Phi_stack st1 = Phi_stack st" "Phi_settle st1 = Phi_settle st"
+        by (simp_all add: st1_def X Phi_stack_def Phi_settle_def)
+      show ?thesis unfolding res pq using D ptr o by (auto simp: X)
+    qed
+    then show "Phi_pointer (fst (initial_report_dp_on A j X)) + (p - p0) = Phi_pointer (fst X)"
+      "Phi_scan_dp (initial_report_dp_on A j X) \<le> Phi_scan_dp X"
+      "Phi_stack (fst (initial_report_dp_on A j X)) \<le> Suc (Phi_stack (fst X))"
+      "Phi_settle (fst (initial_report_dp_on A j X)) = Phi_settle (fst X)" by auto
+  qed
+qed
+
 
 end
 
