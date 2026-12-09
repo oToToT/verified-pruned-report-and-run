@@ -2,13 +2,16 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <stdexcept>
 #include <tuple>
 #include <vector>
 
 #include "reference/adjacency.hpp"
+#include "reference/bellman_ford.hpp"
 
 namespace prr::reference {
+namespace {
 
 // Pruned Report-and-Run for non-negative weights, O(n(n+m)) time and O(n^2 + m) space.
 // The state is the one of the paper (record prr_state in thys/generic/PRR_Abstract.thy):
@@ -17,7 +20,7 @@ namespace prr::reference {
 //   H[s]                       deletable stack of (key, vertex), keys decreasing towards the top
 //   C[x][u]                    the sources s with x settled from s and S[s][x] = u
 //   ptr[e]                     per edge (s, u): how far into L[u] Initial Report has looked
-Matrix pruned_report_and_run(vertex_t n, std::span<const Edge> edges) {
+Matrix pruned_report_and_run_non_negative(vertex_t n, std::span<const Edge> edges) {
   for (const Edge& e : edges)
     if (e.weight < 0) throw std::invalid_argument("negative weight");
   const Adjacency adj(n, edges);
@@ -143,6 +146,24 @@ Matrix pruned_report_and_run(vertex_t n, std::span<const Edge> edges) {
     for (std::int64_t t = 0; t < n; ++t)
       if (hops[at(s, t)] != kNone) result(s, t) = DistancePair{dist[at(s, t)], hops[at(s, t)]};
   return result;
+}
+
+}  // namespace
+
+// Signed weights: Johnson's reweighting w'(u,v) = w(u,v) + p[u] - p[v] >= 0 with a
+// Bellman-Ford potential p shifts every u-v walk by p[u] - p[v], so the least
+// (distance, edges) pairs are the same walks.
+std::optional<Matrix> pruned_report_and_run(vertex_t n, std::span<const Edge> edges) {
+  const auto p = potential(n, edges);
+  if (!p) return std::nullopt;
+  auto pot = [&](vertex_t v) { return (*p)[static_cast<std::size_t>(v)]; };
+  std::vector<Edge> reweighted(edges.begin(), edges.end());
+  for (Edge& e : reweighted) e.weight += pot(e.from) - pot(e.to);
+  Matrix d = pruned_report_and_run_non_negative(n, reweighted);
+  for (vertex_t s = 0; s < n; ++s)
+    for (vertex_t t = 0; t < n; ++t)
+      if (d(s, t)) d(s, t)->distance += pot(t) - pot(s);
+  return d;
 }
 
 }  // namespace prr::reference

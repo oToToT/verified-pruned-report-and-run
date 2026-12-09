@@ -121,18 +121,18 @@ The CLI `build/prr [FILE]` reads a graph from `FILE` or stdin. The format is `n 
 
 ### Tests and benchmark
 
-`cpp/testing/reference/` holds unverified C++20 reference implementations, one algorithm per file
-(`.hpp` and `.cpp`), all returning a `Matrix` of distance pairs (`matrix.hpp`):
+`cpp/testing/reference/` holds unverified C++20 reference implementations of all-pairs shortest paths, one
+algorithm per file (`.hpp` and `.cpp`), all returning a `Matrix` of distance pairs (`matrix.hpp`):
 
-| File | Algorithm | Weights |
-|---|---|---|
-| `pruned_report_and_run` | PR&R written directly from Algorithms 3 and 4 of the paper | non-negative |
-| `dijkstra` | `n` runs of Dijkstra on (distance, edges) pairs | non-negative |
-| `floyd_warshall` | Floyd–Warshall on (distance, edges) pairs | signed, no negative cycle |
-| `johnson` | Bellman–Ford potential, then the reference PR&R | signed |
+| File | Algorithm | Weights | Time |
+|---|---|---|---|
+| `pruned_report_and_run` | The same steps as the verified code, written directly from the paper: a Bellman–Ford potential and Johnson's reweighting, then PR&R (Algorithms 3 and 4) | signed; `nullopt` for a negative cycle | `O(n(n+m))` after `O(nm)` for the potential |
+| `dijkstra` | `n` runs of Dijkstra with a binary heap | non-negative | `O(nm log m)` |
+| `floyd_warshall` | Floyd–Warshall | signed, no negative cycle | `O(n³)` |
 
-Two helpers support them: `bellman_ford` computes the potential for `johnson` (or detects a negative cycle,
-which the tests use as ground truth), and `adjacency` groups the edges by source for PR&R and Dijkstra.
+All three work on (distance, number of edges) pairs, as the verified code does. Two helpers support them:
+`bellman_ford` computes the potential (the tests also use it to decide whether a graph has a negative
+cycle), and `adjacency` groups the edges by source for PR&R and Dijkstra.
 
 `cpp/tests/prr_test.cpp` is a standalone test program with no framework. It covers:
 
@@ -144,30 +144,34 @@ which the tests use as ground truth), and `adjacency` groups the edges by source
   stopping at the floor (see [Signed weights](#signed-weights)).
 * 432 random graphs. These include non-negative weights with many ties, signed weights shifted by a
   random potential, and arbitrary small signed weights where negative cycles are common. On each graph the
-  verified code must agree with Dijkstra, the reference PR&R, Floyd–Warshall and the reference Johnson, and
-  must report a negative cycle exactly when there is one.
+  verified code must agree with every reference that accepts its weights, and must report a negative cycle
+  exactly when there is one.
 
 The test also passes under ASan/UBSan and valgrind.
 
-`cpp/bench/prr_bench.cpp` prints the median wall-clock time on random graphs, for the verified `prr::apsp` on
-non-negative weights in `0..1000` and on signed weights (non-negative weights shifted by a random potential,
-so there is no negative cycle). On one core of the build container (median of 3 runs; of 5 for `n = 1000`):
+`cpp/bench/prr_bench.cpp` times every implementation on two random graphs per size: one with non-negative
+weights in `0..1000`, and one with signed weights (non-negative weights shifted by a random potential, so
+there is no negative cycle). Dijkstra appears only for non-negative weights. The verified time includes
+converting the edge list to the CSR arrays and checking the bounds. Median wall-clock time of 5 runs, in
+milliseconds, on one core of the build container:
 
-|    n |      m | CSR build (ms) | `apsp`, w ≥ 0 (ms) | reference PR&R (ms) | Dijkstra (ms) | `apsp`, signed w (ms) | reference Johnson (ms) |
-|-----:|-------:|---------------:|-------------------:|--------------------:|--------------:|----------------------:|-----------------------:|
-|  250 |   2500 |           0.01 |                 19 |                  16 |            10 |                    16 |                     15 |
-|  500 |   5000 |           0.03 |                119 |                  99 |            46 |                   111 |                     95 |
-|  500 |  50000 |           0.34 |                499 |                 487 |           133 |                   494 |                    483 |
-| 1000 |  10000 |           0.06 |                997 |                 835 |           208 |                   950 |                    830 |
-| 1000 | 100000 |           1.88 |               3463 |                3175 |           664 |                  3478 |                   3207 |
+|    n |      m | verified, w ≥ 0 (ms) | reference PR&R, w ≥ 0 (ms) | Dijkstra, w ≥ 0 (ms) | Floyd–Warshall, w ≥ 0 (ms) | verified, signed (ms) | reference PR&R, signed (ms) | Floyd–Warshall, signed (ms) |
+|-----:|-------:|---------------------:|---------------------------:|---------------------:|---------------------------:|----------------------:|----------------------------:|----------------------------:|
+|  250 |   2500 |                   17 |                         16 |                   11 |                         53 |                    16 |                          16 |                          52 |
+|  500 |   5000 |                  102 |                         87 |                   46 |                        414 |                   143 |                         123 |                         472 |
+|  500 |  50000 |                  464 |                        506 |                  145 |                        564 |                   650 |                         599 |                         563 |
+| 1000 |  10000 |                  947 |                        844 |                  214 |                       3682 |                   652 |                         539 |                        3512 |
+| 1000 | 100000 |                 3068 |                       2939 |                  669 |                       4502 |                  3345 |                        3010 |                        4540 |
 
-The verified code is within about 10–20% of the hand-written reference PR&R, and the timings vary by about
-as much between runs. On these graphs signed weights cost about the same as non-negative ones: Bellman–Ford is
-`O(nm)` in the worst case, but it stops at the first pass that changes nothing (on non-negative weights, the
-first pass), and it is a small part of the time here. The binding's own work (building the CSR arrays
-and checking the bounds) is negligible.
+The verified code is within about 20% of the reference PR&R, and the timings vary by about as much between
+runs (for example, the signed graph at `n = 1000, m = 10000` ran faster than the non-negative one). Signed
+weights cost about the same as non-negative ones: Bellman–Ford is `O(nm)` in the worst case, but it stops at
+the first pass that changes nothing (on non-negative weights, the first pass), and it is a small part of the
+time here. Floyd–Warshall is 3–5× slower than either PR&R on the sparser graphs (`m = 10n`). On the denser
+ones (`m = 100n`) the gap shrinks to at most 1.5×, and on the signed graph with `n = 500, m = 50000`
+Floyd–Warshall is slightly faster.
 
-Dijkstra is still 3–6× faster on these graphs. PR&R is optimal in the *path-comparison* model: it uses
+Dijkstra is still 1.5–4.6× faster on these graphs. PR&R is optimal in the *path-comparison* model: it uses
 `O(n(n+m))` additions and comparisons, against `O(nm + n² log n)` for Dijkstra. On random graphs, however,
 Dijkstra's heap holds few entries and stays in cache. PR&R works on several `n × n` matrices: the verified
 layout uses `13n²` words, which is 104 MB at `n = 1000`, and its accesses jump between rows. The guarantee

@@ -19,7 +19,6 @@
 #include "reference/bellman_ford.hpp"
 #include "reference/dijkstra.hpp"
 #include "reference/floyd_warshall.hpp"
-#include "reference/johnson.hpp"
 #include "reference/matrix.hpp"
 #include "reference/pruned_report_and_run.hpp"
 
@@ -212,7 +211,7 @@ void test_random() {
       {
         const auto edges = prr::testing::random_potential_edges(n, m, 5, 10, s);
         const auto d = apsp(n, edges);
-        const auto r = prr::reference::johnson(n, edges);
+        const auto r = prr::reference::pruned_report_and_run(n, edges);
         CHECK(d && r && prr::reference::agrees(*d, *r));
         if (small && d) CHECK(prr::reference::agrees(*d, prr::reference::floyd_warshall(n, edges)));
         ++graphs;
@@ -228,7 +227,7 @@ void test_random() {
           const bool negative = prr::reference::negative_cycle(n, edges);
           CHECK(d.has_value() == !negative);
           if (d && !negative) {
-            CHECK(prr::reference::agrees(*d, *prr::reference::johnson(n, edges)));
+            CHECK(prr::reference::agrees(*d, *prr::reference::pruned_report_and_run(n, edges)));
             if (small) CHECK(prr::reference::agrees(*d, prr::reference::floyd_warshall(n, edges)));
           }
           ++graphs;
