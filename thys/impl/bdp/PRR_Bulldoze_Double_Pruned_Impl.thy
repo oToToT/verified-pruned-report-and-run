@@ -104,14 +104,18 @@ definition run_on_dp_prog :: "nat \<Rightarrow> nat \<Rightarrow> nat list \<Rig
      (i, mem, finA) \<leftarrow> monadic_WHILEIT (\<lambda>_. True) (\<lambda>(i, mem, finA). less_op i n) (run_on_dp_body n mu) (0, mem, finA);
      RETURNT (mem, finA) }"
 
+definition run_on_dp_arrays :: "nat \<Rightarrow> nat \<Rightarrow> dp_arrays \<Rightarrow> nat list \<Rightarrow> (dp_arrays \<times> nat list, ecost) nrest" where
+  "run_on_dp_arrays n mu X finA = (case X of (mem, spA, cA) \<Rightarrow> doN {
+     (mem, finA) \<leftarrow> run_on_dp_prog n mu mem finA;
+     RETURNT ((mem, spA, cA), finA) })"
+
 text \<open>The Report-and-Run Phase.\<close>
 definition bdp_rr_prog :: "nat \<Rightarrow> dp_arrays \<Rightarrow> nat list \<Rightarrow> (dp_arrays \<times> nat list, ecost) nrest" where
   "bdp_rr_prog n X finA = (case X of (mem, spA, cA) \<Rightarrow> doN {
      mu \<leftarrow> min_len_prog n mem finA;
      m \<leftarrow> read_offset mem n;
-     (mem, spA, cA) \<leftarrow> report_dp_prog n m False finA mu (mem, spA, cA);
-     (mem, finA) \<leftarrow> run_on_dp_prog n mu mem finA;
-     RETURNT ((mem, spA, cA), finA) })"
+     X \<leftarrow> report_dp_prog n m False finA mu (mem, spA, cA);
+     run_on_dp_arrays n mu X finA })"
 
 definition bdp_rounds_body :: "nat \<Rightarrow> bool \<times> dp_arrays \<times> nat list \<Rightarrow> (bool \<times> dp_arrays \<times> nat list, ecost) nrest" where
   "bdp_rounds_body n st = (case st of (go, X, finA) \<Rightarrow> doN {
@@ -141,7 +145,7 @@ definition bdp_prog :: "nat \<Rightarrow> nat \<Rightarrow> nat list \<Rightarro
      RETURNT mem }"
 
 sepref_register grelax_try grelax_body bdp_step_prog bdp_source_cond bdp_source_body bdp_source_prog bdp_phase_body bdp_phase_prog
-  run_on_dp_body run_on_dp_prog bdp_rr_prog bdp_rounds_body bdp_rounds_prog bdp_prog
+  run_on_dp_body run_on_dp_prog run_on_dp_arrays bdp_rr_prog bdp_rounds_body bdp_rounds_prog bdp_prog
 
 sepref_def grelax_try_impl is "uncurry7 grelax_try"
   :: "nat64_assn\<^sup>k *\<^sub>a nat64_assn\<^sup>k *\<^sub>a nat64_assn\<^sup>k *\<^sub>a nat64_array_assn\<^sup>d *\<^sub>a nat64_array_assn\<^sup>d
@@ -194,6 +198,10 @@ sepref_def run_on_dp_impl is "uncurry3 run_on_dp_prog"
   :: "nat64_assn\<^sup>k *\<^sub>a nat64_assn\<^sup>k *\<^sub>a nat64_array_assn\<^sup>d *\<^sub>a nat64_array_assn\<^sup>d \<rightarrow>\<^sub>a nat64_array_assn \<times>\<^sub>a nat64_array_assn"
   unfolding run_on_dp_prog_def arith_defs nres_acost_bind_assoc
   apply (annot_snat_const "TYPE(64)")? by sepref
+
+sepref_def run_on_dp_arrays_impl is "uncurry3 run_on_dp_arrays"
+  :: "nat64_assn\<^sup>k *\<^sub>a nat64_assn\<^sup>k *\<^sub>a dp_arrays_assn\<^sup>d *\<^sub>a nat64_array_assn\<^sup>d \<rightarrow>\<^sub>a dp_arrays_assn \<times>\<^sub>a nat64_array_assn"
+  unfolding run_on_dp_arrays_def by sepref
 
 sepref_def bdp_rr_impl is "uncurry2 bdp_rr_prog"
   :: "nat64_assn\<^sup>k *\<^sub>a dp_arrays_assn\<^sup>d *\<^sub>a nat64_array_assn\<^sup>d \<rightarrow>\<^sub>a dp_arrays_assn \<times>\<^sub>a nat64_array_assn"
@@ -844,6 +852,203 @@ proof -
       then have "s = n" by (simp add: Inv_def)
       then show ?thesis using p J by (simp add: Inv_def bulldoze_phase_def X0_def)
     qed
+    done
+qed
+
+subsection \<open>The Report-and-Run Phase\<close>
+
+lemma report_dp_prog_specB:
+  assumes W: "wf_dp X" and IR: "inv_report_dp_on A 0 (beta X)" and L: "length finA = n" and mm: "mm = m'"
+    and AA: "\<And>v. v < n \<Longrightarrow> A v = (all \<or> (finA ! v = 0 \<and> length (settled_order (fst (beta X)) v) = mu))"
+  shows "report_dp_prog n mm all finA mu X \<le> SPEC (\<lambda>Y. wf_dp Y \<and> beta Y = report_dp_on A (beta X)
+       \<and> psiBD (beta Y) \<le> psiBD (beta X) + 810 * m' + 30 * n)
+     (\<lambda>Y. each_operation (810 * m' + 30 * n + psiBD (beta X) - psiBD (beta Y) + 20))"
+proof -
+  have pb: "Phi_bull (fst (report_dp_on A (beta X))) = Phi_bull (fst (beta X))"
+    by (rule Phi_bull_same) (rule report_dp_on_frame(1)[OF IR])
+  show ?thesis
+    apply (rule SPEC_conseq[OF report_dp_prog_spec[OF assms]])
+    using pb by (auto simp: psiBD_def intro!: each_operation_mono)
+qed
+
+lemma psiBD_settle:
+  assumes "i < n" "x < n" "\<not> settled st i x" "queue st = []" "length (settled_order st i) < n"
+  shows "psiBD (settle_dp i x st, a) + 100 * (length (stack st i) - length (stack (settle_dp i x st) i)) + 800 \<le> psiBD (st, a)"
+  using psiD_settle[OF assms(1-4), of a] Phi_bull_settle_dp[OF assms(1,5), of x] unfolding psiBD_def by simp
+
+lemma run_on_dp_body_spec:
+  assumes I0: "inv_bulldoze fst inv_rows_dp (S0, fin0)" and mu: "mu = min_len fst (S0, fin0)"
+  defines "A \<equiv> active fst (S0, fin0)"
+  defines "Y \<equiv> report_dp_on A S0"
+  assumes W: "well_formed_memory mem" and i: "i < n" and L: "length fA = n"
+    and J: "run_inv_bdp A (fst S0) Y fin0 i ((alpha mem, a), fin_of fA)"
+  shows "run_on_dp_body n mu (i, mem, fA) \<le> SPEC (\<lambda>(i', r, fA'). i' = Suc i \<and> well_formed_memory r \<and> length fA' = n
+        \<and> ((alpha r, a), fin_of fA') = run_active_dp A i ((alpha mem, a), fin_of fA) \<and> psiBD (alpha r, a) \<le> psiBD (alpha mem, a))
+     (\<lambda>(i', r, fA'). each_operation (50 + psiBD (alpha mem, a) - psiBD (alpha r, a)))"
+proof -
+  note SU = report_run_setup_dp[OF I0, folded A_def Y_def]
+  have J1: "inv_rows_dp (alpha mem, a)" "same_row (fst Y) (alpha mem) i" "fin_of fA i = fin0 i"
+    using J by (auto simp: run_inv_bdp_def)
+  have so: "settled_order (alpha mem) i = settled_order (fst S0) i"
+    using J1(2) SU(6) by (auto simp: same_row_def Y_def)
+  have Ai: "(fA ! i = 0 \<and> length (settled_order (alpha mem) i) = mu) = A i"
+    using J1(3) so i by (auto simp: A_def active_def mu fin_of_def)
+  have iL: "i < length fA" "i + 1 < word_bound" using i L n2_lt by simp_all
+  have R: "inv_row_dp (alpha mem, a) i" "inv_sources_via (alpha mem)" "queue (alpha mem) = []"
+    using J1(1) i by (auto simp: inv_rows_dp_def)
+  show ?thesis
+  proof (cases "A i")
+    case False
+    have PA: "run_active_dp A i ((alpha mem, a), fin_of fA) = ((alpha mem, a), fin_of fA)" using False by (simp add: run_active_dp_def)
+    show ?thesis
+      unfolding run_on_dp_body_def SPEC_def
+      apply (spec_vcg rules: read_write_rules gwp_SPEC_final[OF add_op_spec] gwp_SPEC_final[OF is_active_spec] set_flag_rule
+          gwp_SPEC_final[OF settle_dp_prog_spec] gwp_case_prod)
+      using W i iL L False Ai PA apply (all \<open>(not_cost, (simp; fail))?\<close>)
+      apply (all \<open>(clarsimp)?\<close>)
+      apply (all \<open>(rule each_operation_leI, uc_le, simp; fail)?\<close>)
+      done
+  next
+    case True
+    show ?thesis
+    proof (cases "stack (alpha mem) i = []")
+      case True': True
+      have PE: "run_active_dp A i ((alpha mem, a), fin_of fA) = ((alpha mem, a), fin_of (fA[i := Suc 0]))"
+        using True True' fin_of_set_flag[OF iL(1)] by (simp add: run_active_dp_def)
+      show ?thesis
+        unfolding run_on_dp_body_def SPEC_def
+        apply (spec_vcg rules: read_write_rules gwp_SPEC_final[OF add_op_spec] gwp_SPEC_final[OF is_active_spec] set_flag_rule
+            gwp_SPEC_final[OF settle_dp_prog_spec] gwp_case_prod)
+        using W i iL L True True' Ai PE apply (all \<open>(not_cost, (simp; fail))?\<close>)
+        apply (all \<open>(clarsimp)?\<close>)
+        apply (all \<open>(rule each_operation_leI, uc_le, simp; fail)?\<close>)
+        done
+    next
+      case False
+      define x where "x = hd (stack (alpha mem) i)"
+      note SP = run_dp_pre[OF R(1) R(2) i False, folded x_def]
+      have xn: "x < n" using Htop_lt[OF W False] by (simp add: x_def)
+      have PS: "run_active_dp A i ((alpha mem, a), fin_of fA) = ((settle_dp i x (alpha mem), a), fin_of fA)"
+        using True False by (simp add: run_active_dp_def x_def)
+      have cost: "psiBD (settle_dp i x (alpha mem), a) + 100 * (length (stack (alpha mem) i) - length (stack (settle_dp i x (alpha mem)) i)) + 800
+          \<le> psiBD (alpha mem, a)" by (rule psiBD_settle[OF i xn SP(1) R(3) SP(2)])
+      have SV: "\<And>u. i \<noteq> x \<Longrightarrow> u < n \<Longrightarrow> i \<notin> set (sources_via (alpha mem) x u)" using SP(3) by blast
+      show ?thesis
+        unfolding run_on_dp_body_def SPEC_def
+        apply (spec_vcg rules: read_write_rules gwp_SPEC_final[OF add_op_spec] gwp_SPEC_final[OF is_active_spec] set_flag_rule
+            gwp_SPEC_final[OF settle_dp_prog_spec] gwp_case_prod)
+        using W i iL L True False Ai PS SP xn SV x_def apply (all \<open>(not_cost, (simp add: x_def[symmetric]; fail))?\<close>)
+        apply (all \<open>(clarsimp simp: x_def[symmetric])?\<close>)
+        apply (all \<open>(insert cost, simp add: PS; fail)?\<close>)
+        apply (all \<open>(rule each_operation_leI, uc_le, insert cost, simp, linarith?)?\<close>)
+        done
+    qed
+  qed
+qed
+
+lemma run_on_dp_loop_spec:
+  assumes I0: "inv_bulldoze fst inv_rows_dp (S0, fin0)" and mu: "mu = min_len fst (S0, fin0)"
+  defines "A \<equiv> active fst (S0, fin0)"
+  defines "Y \<equiv> report_dp_on A S0"
+  assumes W: "well_formed_memory mem" and S: "(alpha mem, a) = Y" and L: "length fA = n" and F: "fin_of fA = fin0"
+  shows "monadic_WHILEIT (\<lambda>_. True) (\<lambda>(i, mem, finA). less_op i n) (run_on_dp_body n mu) (0, mem, fA)
+    \<le> SPEC (\<lambda>(i, r, fA'). well_formed_memory r \<and> length fA' = n \<and> ((alpha r, a), fin_of fA') = fold (run_active_dp A) [0..<n] (Y, fin0)
+        \<and> psiBD (alpha r, a) \<le> psiBD Y) (\<lambda>(i, r, fA'). each_operation (53 * n + psiBD Y - psiBD (alpha r, a) + 3))"
+  apply (rule SPEC_conseq[OF while_each_operation[where
+        I = "\<lambda>(i, r, fA'). well_formed_memory r \<and> length fA' = n \<and> i \<le> n \<and> ((alpha r, a), fin_of fA') = fold (run_active_dp A) [0..<i] (Y, fin0)
+          \<and> run_inv_bdp A (fst S0) Y fin0 i ((alpha r, a), fin_of fA') \<and> psiBD (alpha r, a) \<le> psiBD Y"
+        and E = "\<lambda>(i, r, fA'). 53 * (n - i) + psiBD (alpha r, a)" and B = "\<lambda>(i, r, fA'). i < n" and cb = 1
+        and cf = "\<lambda>(i, r, fA') (i', r', fA''). 50 + psiBD (alpha r, a) - psiBD (alpha r', a)"]])
+  subgoal using W S L F run_inv_bdp_0[OF I0] by (simp add: A_def Y_def)
+  subgoal for st by (cases st) (simp only: prod.case, rule less_op_spec)
+  subgoal premises p for st
+  proof -
+    obtain i r fA' where st: "st = (i, r, fA')" by (metis prod.collapse)
+    have J: "well_formed_memory r" "length fA' = n" "i < n" "((alpha r, a), fin_of fA') = fold (run_active_dp A) [0..<i] (Y, fin0)"
+      "run_inv_bdp A (fst S0) Y fin0 i ((alpha r, a), fin_of fA')" "psiBD (alpha r, a) \<le> psiBD Y"
+      using p st by auto
+    have J': "run_inv_bdp A (fst S0) Y fin0 (Suc i) (run_active_dp A i ((alpha r, a), fin_of fA'))"
+      using run_inv_bdp_step[OF I0, of i "((alpha r, a), fin_of fA')"] J(3,5) by (simp add: A_def Y_def)
+    show ?thesis unfolding st
+      apply (rule SPEC_conseq[OF run_on_dp_body_spec[OF I0 mu J(1) J(3) J(2), folded A_def, OF J(5)[unfolded Y_def]]])
+      using J J' mult_diff_Suc[OF J(3), of 53] by (auto simp: Y_def split: prod.splits)
+  qed
+  subgoal using S by (auto split: prod.splits intro!: each_operation_mono)
+  done
+
+lemma run_on_dp_prog_spec:
+  assumes I0: "inv_bulldoze fst inv_rows_dp (S0, fin0)" and mu: "mu = min_len fst (S0, fin0)"
+    and W: "well_formed_memory mem" and S: "(alpha mem, a) = report_dp_on (active fst (S0, fin0)) S0" and L: "length fA = n"
+    and F: "fin_of fA = fin0"
+  shows "run_on_dp_prog n mu mem fA \<le> SPEC (\<lambda>(r, fA'). well_formed_memory r \<and> length fA' = n
+        \<and> ((alpha r, a), fin_of fA') = report_run_phase_dp (S0, fin0) \<and> psiBD (alpha r, a) \<le> psiBD (alpha mem, a))
+     (\<lambda>(r, fA'). each_operation (53 * n + psiBD (alpha mem, a) - psiBD (alpha r, a) + 5))"
+  unfolding run_on_dp_prog_def SPEC_def
+  apply (spec_vcg rules: gwp_SPEC_final[OF run_on_dp_loop_spec[OF I0 mu W S L F]] gwp_case_prod)
+  apply (all \<open>(clarsimp simp: report_run_phase_dp_def S)?\<close>)
+  apply (all \<open>(rule each_operation_leI, uc_le, simp; fail)?\<close>)
+  done
+
+lemma run_on_dp_arrays_spec:
+  assumes I0: "inv_bulldoze fst inv_rows_dp (S0, fin0)" and mu: "mu = min_len fst (S0, fin0)"
+    and W: "wf_dp X" and S: "beta X = report_dp_on (active fst (S0, fin0)) S0" and L: "length fA = n"
+    and F: "fin_of fA = fin0"
+  shows "run_on_dp_arrays n mu X fA \<le> SPEC (\<lambda>(Y, fA'). wf_dp Y \<and> length fA' = n
+        \<and> (beta Y, fin_of fA') = report_run_phase_dp (S0, fin0) \<and> psiBD (beta Y) \<le> psiBD (beta X))
+     (\<lambda>(Y, fA'). each_operation (53 * n + psiBD (beta X) - psiBD (beta Y) + 5))"
+proof -
+  obtain mem spA cA where X: "X = (mem, spA, cA)" by (metis prod.collapse)
+  define a where "a = \<lparr>stack_pred = sp_of spA, cache = cache_of cA\<rparr>"
+  have bX: "beta X = (alpha mem, a)" by (simp add: X beta_def a_def)
+  have W0: "well_formed_memory mem" using W by (simp add: X)
+  have S': "(alpha mem, a) = report_dp_on (active fst (S0, fin0)) S0" using S bX by simp
+  have bR: "beta (r, spA, cA) = (alpha r, a)" for r by (simp add: beta_def a_def)
+  show ?thesis
+    unfolding run_on_dp_arrays_def X SPEC_def prod.case
+    apply (spec_vcg rules: gwp_SPEC_final[OF run_on_dp_prog_spec[OF I0 mu W0 S' L F]] gwp_case_prod)
+    using W apply (all \<open>(clarsimp simp: bR X bX[unfolded X])?\<close>)
+    apply (all \<open>(rule each_operation_leI, uc_le, simp; fail)?\<close>)
+    done
+qed
+
+lemma bdp_rr_prog_spec:
+  assumes W: "wf_dp X" and I: "inv_bulldoze fst inv_rows_dp (beta X, fin_of finA)"
+    and U: "\<exists>s<n. \<not> fin_of finA s" and L: "length finA = n"
+  shows "bdp_rr_prog n X finA \<le> SPEC (\<lambda>(Y, fA). wf_dp Y \<and> length fA = n
+        \<and> (beta Y, fin_of fA) = report_run_phase_dp (beta X, fin_of finA) \<and> psiBD (beta Y) \<le> psiBD (beta X) + (810 * m' + 110 * n + 50))
+     (\<lambda>(Y, fA). each_operation (810 * m' + 110 * n + 50 + psiBD (beta X) - psiBD (beta Y)))"
+proof -
+  obtain mem spA cA where X: "X = (mem, spA, cA)" by (metis prod.collapse)
+  define S0 where "S0 = beta X"
+  define A where "A = active fst (S0, fin_of finA)"
+  define mu where "mu = min_len_upto (alpha mem) finA n"
+  have W0: "well_formed_memory mem" using W by (simp add: X)
+  have mu': "mu = min_len fst (S0, fin_of finA)"
+    using min_len_upto_eq[OF U, where mem = mem] by (simp add: mu_def S0_def X min_len_def)
+  note SU = report_run_setup_dp[OF I[folded S0_def], folded A_def]
+  have AA0: "\<And>v. v < n \<Longrightarrow> A v = (False \<or> (finA ! v = 0 \<and> length (settled_order (fst (beta X)) v) = mu))"
+    by (auto simp: A_def active_def mu' fin_of_def S0_def)
+  have mm: "off ! n = m'" by (rule off_n)
+  have IR0: "inv_report_dp_on A 0 (beta (mem, spA, cA))" using SU(1) by (simp add: S0_def X)
+  have AA0': "\<And>v. v < n \<Longrightarrow> A v = (False \<or> (finA ! v = 0 \<and> length (settled_order (fst (beta (mem, spA, cA))) v) = mu))"
+    using AA0 by (simp add: X)
+  have RS: "\<And>r spA' cA'. beta (r, spA', cA') = report_dp_on A (beta (mem, spA, cA)) \<Longrightarrow>
+      (alpha r, snd (beta (r, spA', cA'))) = report_dp_on (active fst (S0, fin_of finA)) S0"
+    by (metis A_def S0_def X beta_simps(1) prod.collapse)
+  have bb: "\<And>r spA' cA'. psiBD (beta (r, spA', cA')) = psiBD (alpha r, snd (beta (r, spA', cA')))" by (simp add: beta_def)
+  show ?thesis
+    unfolding bdp_rr_prog_def X SPEC_def prod.case
+    apply (spec_vcg rules: read_write_rules gwp_SPEC_final[OF min_len_prog_spec]
+        gwp_SPEC_final[OF report_dp_prog_specB[where A = A]] gwp_SPEC_final[OF run_on_dp_arrays_spec[OF I[folded S0_def]]] gwp_case_prod)
+    apply (all \<open>(not_cost, rule L)?\<close>)
+    using W W0 IR0 AA0' mm mu' apply (all \<open>(not_cost, (simp add: mu_def[symmetric]; fail))?\<close>)
+    apply (all \<open>(not_cost, (simp add: A_def S0_def; fail))?\<close>)
+    apply (all \<open>(clarsimp simp: mu_def[symmetric] A_def[symmetric] S0_def[symmetric])?\<close>)
+    using W[unfolded X] apply (all \<open>(simp; fail)?\<close>)
+    apply (all \<open>(simp add: S0_def X beta_def; fail)?\<close>)
+    apply (all \<open>(simp only: beta_def prod.case)?\<close>)
+    apply (all \<open>(rule each_operation_leI, uc_le, simp, linarith?)?\<close>)
+    apply (all \<open>(clarsimp, linarith?)?\<close>)
     done
 qed
 
