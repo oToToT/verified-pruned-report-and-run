@@ -50,11 +50,18 @@ session PRR_Variants_Impl in "impl/variants" = PRR_APSP +
   theories
     PRR_Bulldoze_Impl
     PRR_Double_Pruned_Impl
+
+(* The LLVM implementation of Bull+DP. *)
+session PRR_BDP_Impl in "impl/bdp" = PRR_Variants_Impl +
+  options [document = false, timeout = 0]
+  sessions
+    PRR_Variants
+  theories
     PRR_Bulldoze_Double_Pruned_Impl
 
 (* The APSP entry points of the variations, and the export of all entry points to
    build/generated/prr.ll (with the C header prr.h). *)
-session PRR_Export in "impl/export" = PRR_Variants_Impl +
+session PRR_Export in "impl/export" = PRR_BDP_Impl +
   options [document = false, timeout = 0]
   theories
     PRR_Export
