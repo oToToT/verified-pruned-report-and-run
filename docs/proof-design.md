@@ -200,3 +200,23 @@ for `(x,t)`, 0 for none). `beta` maps the three arrays to the abstract `dp_state
   relaxations still pays for the new scans it makes possible (`Phi_scan_dp_settle_dp`).
 
 The bound is the same as for PR&R (`dp_impl_correct`, `dp_apsp_impl_correct`).
+
+## Bull+DP in LLVM (`thys/impl/bdp/PRR_Bulldoze_Double_Pruned_Impl.thy`)
+
+Bull+DP combines the two implementations above: the arrays of Double-Pruned, the finished
+flags of Bulldoze, the Bulldoze Phase with deferred relaxations, and the Double-Pruned
+Report for the active sources.
+
+* **Three passes per step.** The abstract step advances all pointers, then relaxes the
+  edge behind every Found candidate (`guarded_relax_dp`), then compares the candidates on
+  the relaxed distances. The code runs the verified advance-and-compare loop of Bulldoze,
+  the relaxation loop, and the first loop again. The second run moves no pointer
+  (`advanced_relaxed`: advancing is idempotent), so its comparison is the one the abstract
+  step makes.
+* **The Run invariant and the progress of a round** were lifted out of the abstract proof
+  (`run_inv_bdp`, `report_run_dp_progress`), as they had been for Bulldoze.
+* **The potential.** `psiBD = psiD + 650·Phi_bull`. The three passes cost about 620 per
+  out-edge, which `Phi_bull` pays for when a step settles a vertex.
+
+The constant is larger: `5000·(n+1)·(n+m+1)` for the core and `5100·(n+1)·(n+m+1)` with the
+signed-weight wrapper (`bdp_impl_correct`, `bdp_apsp_impl_correct`).
