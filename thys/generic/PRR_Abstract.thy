@@ -1369,7 +1369,7 @@ subsubsection \<open>Settling the target\<close>
 context
   fixes k st v
   assumes L: "inv_settled_order k st v" and DS: "inv_distance st v" and H: "inv_stack st v" and k: "k \<ge> 1"
-    and ne: "unsettled st v \<noteq> {}" and hdt: "stack st v \<noteq> []" "hd (stack st v) = next_target st v"
+    and ne: "unsettled st v \<noteq> {}"
 begin
 
 private abbreviation "t \<equiv> next_target st v"
@@ -1601,8 +1601,8 @@ proof -
     then have rs: "run_source i st = settle i (next_target st i) st" by (simp add: run_source_def)
     note row = settle_row_other[of _ i st "next_target st i"]
     have new: "inv_settled_order (Suc k) (run_source i st) i \<and> inv_distance (run_source i st) i \<and> inv_stack (run_source i st) i"
-      unfolding rs using settle_next_target_inv_settled_order[OF R(1-3) k False hd] settle_next_target_inv_distance[OF R(1-3) k False hd]
-        settle_next_target_inv_stack[OF R(1-3) k False hd] by simp
+      unfolding rs using settle_next_target_inv_settled_order[OF R(1-3) k False] settle_next_target_inv_distance[OF R(1-3) k False]
+        settle_next_target_inv_stack[OF R(1-3) k False] by simp
     have others: "(if v < Suc i then inv_settled_order (Suc k) (run_source i st) v \<and> inv_distance (run_source i st) v \<and> inv_stack (run_source i st) v
        else inv_settled_order k (run_source i st) v \<and> inv_distance (run_source i st) v \<and> inv_stack (run_source i st) v
          \<and> (unsettled (run_source i st) v \<noteq> {} \<longrightarrow> stack (run_source i st) v \<noteq> [] \<and> hd (stack (run_source i st) v) = next_target (run_source i st) v)
@@ -1615,7 +1615,7 @@ proof -
       have stack_eq: "stack (run_source i st) v = stack st v" using re by (simp add: same_row_def)
       show ?thesis using I that False same_row_inv[OF re] stack_eq by (auto simp: inv_run_def less_Suc_eq)
     qed
-    have Cs: "inv_sources_via (run_source i st)" unfolding rs by (rule settle_next_target_inv_sources_via[OF R(1-3) k False hd C(1) i])
+    have Cs: "inv_sources_via (run_source i st)" unfolding rs by (rule settle_next_target_inv_sources_via[OF R(1-3) k False C(1) i])
     have Ps: "inv_edge_pointer (run_source i st)" unfolding rs by (rule settle_inv_edge_pointer[OF C(2)])
     have Os: "inv_outside (run_source i st)" unfolding rs by (rule settle_inv_outside[OF i C(3)])
     have Qs: "queue (run_source i st) = []" unfolding rs using C(4) by (simp add: settle_simps)

@@ -2,7 +2,8 @@
 #
 #   make            check the proofs, generate the LLVM code, build, test, run the examples
 #   make proof      check the proofs; this writes build/generated/prr.ll and prr.h
-#   make generic    check only the weight-generic theories (needs only Isabelle/HOL)
+#   make generic    check only the weight-generic theories, including the Section 6
+#                   variations (needs only Isabelle/HOL)
 #   make build      compile the generated code, the C++20 binding, CLI, tests and benchmark
 #   make run        run the CLI on the examples
 #   make test       the standalone tests (edge cases, preconditions, random graphs
@@ -58,7 +59,7 @@ $(GEN)/prr.ll $(GEN)/prr.h &: $(THEORIES) | thys/llvm_base/thys
 proof: $(GEN)/prr.ll
 
 generic:
-	$(ISABELLE) build -v $(BUILD_OPTS) -d thys/generic PRR_Generic
+	$(ISABELLE) build -v $(BUILD_OPTS) -d thys/generic -d thys/variants PRR_Generic PRR_Variants
 
 # --- C++ ------------------------------------------------------------------------------
 
