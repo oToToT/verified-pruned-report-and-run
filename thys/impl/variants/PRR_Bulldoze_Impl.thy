@@ -899,6 +899,240 @@ proof -
     done
 qed
 
+
+lemma fin_of_set_flag: "s < length finA \<Longrightarrow> fin_of (finA[s := 1]) = (fin_of finA)(s := True)"
+  by (auto simp: fin_of_def fun_eq_iff nth_list_update)
+
+lemma bull_phase_body_spec:
+  assumes W: "well_formed_memory mem" and I: "inv_bulldoze id inv_rows (alpha mem, fin_of finA)" and s: "s < n" and L: "length finA = n"
+  shows "bull_phase_body n (s, mem, finA) \<le> SPEC (\<lambda>(s', r, fA). s' = Suc s \<and> well_formed_memory r \<and> length fA = n
+        \<and> (alpha r, fin_of fA) = phase_step bulldoze_step s (alpha mem, fin_of finA) \<and> psiB (alpha r) \<le> psiB (alpha mem))
+     (\<lambda>(s', r, fA). each_operation (163 * out_degree s + 100 + psiB (alpha mem) - psiB (alpha r)))"
+proof -
+  have IR: "inv_rows (alpha mem)" "fin_sound (fin_of finA) (alpha mem)" using I by (auto simp: inv_bulldoze_def)
+  have sL: "s < length finA" using s L by simp
+  have s1: "s + 1 < word_bound" using s n2_lt by simp
+  have PS1: "finA ! s \<noteq> 0 \<Longrightarrow> phase_step bulldoze_step s (alpha mem, fin_of finA) = (alpha mem, fin_of finA)"
+    by (simp add: phase_step_def fin_of_def)
+  have PS2: "finA ! s = 0 \<Longrightarrow> phase_step bulldoze_step s (alpha mem, fin_of finA)
+      = (case bulldoze_source bulldoze_step (fin_of finA) s (alpha mem) of (st', f) \<Rightarrow> (st', fin_of (if f then finA[s := Suc 0] else finA)))"
+    using fin_of_set_flag[OF sL] by (auto simp: phase_step_def fin_of_def fun_eq_iff split: prod.splits)
+  show ?thesis
+    unfolding bull_phase_body_def SPEC_def eq_op_def
+    apply (spec_vcg rules: nth_rule gwp_SPEC_final[OF bull_source_prog_spec] set_flag_rule gwp_SPEC_final[OF add_op_spec] gwp_case_prod)
+    apply (all \<open>(not_cost, rule L)?\<close>)
+    using W IR s sL s1 apply (all \<open>(not_cost, (simp; fail))?\<close>)
+    apply (all \<open>(clarsimp)?\<close>)
+    apply (all \<open>(rule L)?\<close>)
+    apply (all \<open>(rule each_operation_leI, uc_le, simp; fail)?\<close>)
+    apply (all \<open>(insert L, simp add: PS1 PS2; fail)?\<close>)
+    done
+qed
+
+lemma bull_phase_prog_spec:
+  assumes W: "well_formed_memory mem" and I: "inv_bulldoze id inv_rows (alpha mem, fin_of finA)" and L: "length finA = n"
+  shows "bull_phase_prog n mem finA \<le> SPEC (\<lambda>(r, fA). well_formed_memory r \<and> length fA = n
+        \<and> (alpha r, fin_of fA) = bulldoze_phase bulldoze_step (alpha mem, fin_of finA) \<and> psiB (alpha r) \<le> psiB (alpha mem))
+     (\<lambda>(r, fA). each_operation (163 * m' + 110 * n + psiB (alpha mem) - psiB (alpha r) + 5))"
+proof -
+  define X0 where "X0 = (alpha mem, fin_of finA)"
+  define Inv where "Inv = (\<lambda>(s, r, fA). well_formed_memory r \<and> length fA = n \<and> s \<le> n
+      \<and> (alpha r, fin_of fA) = fold (phase_step bulldoze_step) [0..<s] X0 \<and> inv_bulldoze id inv_rows (alpha r, fin_of fA)
+      \<and> psiB (alpha r) \<le> psiB (alpha mem))"
+  define E where "E = (\<lambda>(s, r :: nat list, fA :: nat list). 163 * (m' - off ! s) + 110 * (n - s) + psiB (alpha r))"
+  have loop: "monadic_WHILEIT (\<lambda>_. True) (\<lambda>(s, mem, finA). less_op s n) (bull_phase_body n) (0, mem, finA)
+      \<le> SPEC (\<lambda>st. Inv st \<and> \<not> (case st of (s, r, fA) \<Rightarrow> s < n) \<and> E st \<le> E (0, mem, finA)) (\<lambda>st. each_operation (E (0, mem, finA) - E st + 1 + 2))"
+  proof (rule while_each_operation[where I = Inv and E = E and B = "\<lambda>(s, r, fA). s < n" and cb = 1
+        and cf = "\<lambda>(s, r, fA) (s', r', fA'). 163 * out_degree s + 100 + psiB (alpha r) - psiB (alpha r')"])
+    show "Inv (0, mem, finA)" using W I L by (simp add: Inv_def X0_def)
+  next
+    fix st :: "nat \<times> nat list \<times> nat list" assume "Inv st"
+    show "(case st of (s, mem, finA) \<Rightarrow> less_op s n) \<le> SPEC (\<lambda>b. b = (case st of (s, r, fA) \<Rightarrow> s < n)) (\<lambda>_. each_operation 1)"
+      by (cases st) (simp only: prod.case, rule less_op_spec)
+  next
+    fix st :: "nat \<times> nat list \<times> nat list" assume IS: "Inv st" and B: "case st of (s, r, fA) \<Rightarrow> s < n"
+    obtain s r fA where st: "st = (s, r, fA)" by (metis prod.collapse)
+    have J: "well_formed_memory r" "length fA = n" "s < n" "(alpha r, fin_of fA) = fold (phase_step bulldoze_step) [0..<s] X0"
+      "inv_bulldoze id inv_rows (alpha r, fin_of fA)" "psiB (alpha r) \<le> psiB (alpha mem)"
+      using IS B by (auto simp: Inv_def st)
+    have deg: "out_degree s = off ! Suc s - off ! s" "off ! Suc s \<le> m'" "off ! s \<le> off ! Suc s"
+      using out_degree_csr[OF J(3)] off_le_m[of "Suc s"] off_mono[OF J(3)] J(3) by simp_all
+    show "bull_phase_body n st \<le> SPEC (\<lambda>s'. Inv s' \<and> (case st of (s, r, fA) \<Rightarrow> \<lambda>(s', r', fA'). 163 * out_degree s + 100
+        + psiB (alpha r) - psiB (alpha r')) s' + 1 + 2 + E s' \<le> E st)
+       (\<lambda>s'. each_operation ((case st of (s, r, fA) \<Rightarrow> \<lambda>(s', r', fA'). 163 * out_degree s + 100 + psiB (alpha r) - psiB (alpha r')) s'))"
+      unfolding st
+      apply (rule SPEC_conseq[OF bull_phase_body_spec[OF J(1) J(5) J(3) J(2)]])
+      subgoal premises P for x
+      proof -
+        obtain s' r' fA' where x: "x = (s', r', fA')" by (metis prod.collapse)
+        have P': "s' = Suc s" "well_formed_memory r'" "length fA' = n"
+          "(alpha r', fin_of fA') = phase_step bulldoze_step s (alpha r, fin_of fA)" "psiB (alpha r') \<le> psiB (alpha r)"
+          using P by (simp_all add: x)
+        have inv': "inv_bulldoze id inv_rows (alpha r', fin_of fA')"
+          using phase_step_correct(1)[OF bulldoze_step_spec J(5) J(3)] P'(4) by simp
+        have "Inv (s', r', fA')" using P' J inv' by (simp add: Inv_def)
+        moreover have "163 * out_degree s + 100 + psiB (alpha r) - psiB (alpha r') + 1 + 2 + E (s', r', fA') \<le> E (s, r, fA)"
+          using P'(1,5) deg J(3) by (simp add: E_def)
+        ultimately show ?thesis by (simp add: x)
+      qed
+      done
+  qed
+  show ?thesis
+    unfolding bull_phase_prog_def SPEC_def
+    apply (spec_vcg rules: gwp_SPEC_final[OF loop] gwp_case_prod)
+    subgoal premises p for st s b r fA
+    proof -
+      have J: "Inv (s, r, fA)" "\<not> s < n" using p by auto
+      have le: "psiB (alpha r) \<le> psiB (alpha mem)" using J(1) by (simp add: Inv_def)
+      have "E (0, mem, finA) - E st + 1 + 2 \<le> 163 * m' + 110 * n + psiB (alpha mem) - psiB (alpha r) + 5"
+        using p le by (simp add: E_def off_0)
+      then show ?thesis using p by (simp only: add_0_left prod.case) (rule Some_le_SomeI, rule each_operation_mono)
+    qed
+    subgoal premises p for st s b r fA
+    proof -
+      have J: "Inv (s, r, fA)" "\<not> s < n" using p by auto
+      then have "s = n" by (simp add: Inv_def)
+      then show ?thesis using p J by (simp add: Inv_def bulldoze_phase_def X0_def)
+    qed
+    done
+qed
+
+
+subsection \<open>Specifications of the Report-and-Run Phase\<close>
+
+lemma unfinished_body_spec:
+  assumes "s < length finA" "s + 1 < word_bound"
+  shows "unfinished_body finA (s, b) \<le> SPEC (\<lambda>(s', b'). s' = Suc s \<and> b' = (b \<or> finA ! s = 0)) (\<lambda>_. each_operation 5)"
+  unfolding unfinished_body_def SPEC_def arith_defs
+  apply (spec_vcg rules: nth_rule)
+  using assms apply (all \<open>(not_cost, (simp; fail))?\<close>)
+  apply (all \<open>(post' simps: )?\<close>)
+  done
+
+lemma unfinished_loop_spec:
+  assumes L: "length finA = n"
+  shows "monadic_WHILEIT (\<lambda>_. True) (\<lambda>(s, b). less_op s n) (unfinished_body finA) (0, False)
+    \<le> SPEC (\<lambda>(s, b). b = (\<exists>i<n. finA ! i = 0)) (\<lambda>_. each_operation (8 * n + 3))"
+  apply (rule SPEC_conseq[OF while_each_operation[where I = "\<lambda>(s, b). s \<le> n \<and> b = (\<exists>i < s. finA ! i = 0)"
+        and E = "\<lambda>(s, b). 8 * (n - s)" and B = "\<lambda>(s, b). s < n" and cb = 1 and cf = "\<lambda>_ _. 5"]])
+  subgoal by simp
+  subgoal for st by (cases st) (simp only: prod.case, rule less_op_spec)
+  subgoal premises p for st
+  proof -
+    obtain s b where st: "st = (s, b)" by (cases st)
+    have sn: "s < n" "s < length finA" "s + 1 < word_bound" using p L n2_lt by (simp_all add: st)
+    show ?thesis unfolding st
+      by (rule SPEC_conseq[OF unfinished_body_spec[OF sn(2,3)]]) (use p sn in \<open>auto simp: st less_Suc_eq\<close>)
+  qed
+  subgoal for st by (cases st) (auto intro!: each_operation_mono)
+  done
+
+lemma unfinished_prog_spec:
+  assumes L: "length finA = n"
+  shows "unfinished_prog n finA \<le> SPEC (\<lambda>b. b = (\<exists>s<n. \<not> fin_of finA s)) (\<lambda>_. each_operation (8 * n + 5))"
+  unfolding unfinished_prog_def SPEC_def
+  apply (spec_vcg rules: gwp_SPEC_final[OF unfinished_loop_spec[OF L]] gwp_case_prod)
+  apply (all \<open>(clarsimp simp: fin_of_def)?\<close>)
+  apply (all \<open>(rule each_operation_leI, uc_le, simp; fail)?\<close>)
+  done
+
+lemma min_len_body_spec:
+  assumes W: "well_formed_memory mem" and s: "s < n" "s < length finA"
+  shows "min_len_body mem finA (s, mu) \<le> SPEC (\<lambda>(s', mu'). s' = Suc s
+      \<and> mu' = (if finA ! s = 0 \<and> length (settled_order (alpha mem) s) < mu then length (settled_order (alpha mem) s) else mu))
+    (\<lambda>_. each_operation 20)"
+proof -
+  have s1: "s + 1 < word_bound" using s n2_lt by simp
+  show ?thesis
+    unfolding min_len_body_def SPEC_def arith_defs
+    apply (spec_vcg rules: read_write_rules nth_rule)
+    using W s s1 apply (all \<open>(not_cost, (simp; fail))?\<close>)
+    apply (all \<open>(post' simps: )?\<close>)
+    done
+qed
+
+definition min_len_upto :: "nat prr_state \<Rightarrow> nat list \<Rightarrow> nat \<Rightarrow> nat" where
+  "min_len_upto st finA s = Min (insert (Suc n) {length (settled_order st v) | v. v < s \<and> finA ! v = 0})"
+
+lemma min_len_upto_Suc:
+  "min_len_upto st finA (Suc s) = (if finA ! s = 0 \<and> length (settled_order st s) < min_len_upto st finA s
+     then length (settled_order st s) else min_len_upto st finA s)"
+proof -
+  define S where "S = {length (settled_order st v) | v. v < s \<and> finA ! v = 0}"
+  define l where "l = length (settled_order st s)"
+  have fin: "finite (insert (Suc n) S)" by (simp add: S_def)
+  have T: "min_len_upto st finA s = Min (insert (Suc n) S)" by (simp add: min_len_upto_def S_def)
+  show ?thesis
+  proof (cases "finA ! s = 0")
+    case True
+    have "insert (Suc n) {length (settled_order st v) | v. v < Suc s \<and> finA ! v = 0} = insert l (insert (Suc n) S)"
+      using True by (auto simp: S_def l_def less_Suc_eq)
+    then have "min_len_upto st finA (Suc s) = min l (Min (insert (Suc n) S))"
+      using Min_insert[OF fin] by (simp add: min_len_upto_def)
+    then show ?thesis using True T by (auto simp: min_def l_def)
+  next
+    case False
+    have "{length (settled_order st v) | v. v < Suc s \<and> finA ! v = 0} = S"
+      using False by (auto simp: S_def less_Suc_eq)
+    then show ?thesis using False T by (simp add: min_len_upto_def)
+  qed
+qed
+
+lemma min_len_upto_eq:
+  assumes U: "\<exists>s<n. \<not> fin_of finA s"
+  shows "min_len_upto (alpha mem) finA n = min_len id (alpha mem, fin_of finA)"
+proof -
+  define S where "S = {length (settled_order (alpha mem) v) | v. v < n \<and> finA ! v = 0}"
+  have fin: "finite S" by (simp add: S_def)
+  have ne: "S \<noteq> {}" using U by (auto simp: fin_of_def S_def)
+  have "Min S \<le> n" using Min_in[OF fin ne] L_len_le by (auto simp: S_def)
+  moreover have "Min (insert (Suc n) S) = min (Suc n) (Min S)" by (rule Min_insert[OF fin ne])
+  moreover have "min_len id (alpha mem, fin_of finA) = Min S" by (simp add: min_len_def S_def fin_of_def)
+  ultimately show ?thesis by (simp add: min_len_upto_def S_def[symmetric])
+qed
+
+lemma min_len_loop_spec:
+  assumes W: "well_formed_memory mem" and L: "length finA = n" and n1: "n1 = Suc n"
+  shows "monadic_WHILEIT (\<lambda>_. True) (\<lambda>(s, mu). less_op s n) (min_len_body mem finA) (0, n1)
+    \<le> SPEC (\<lambda>(s, mu). mu = min_len_upto (alpha mem) finA n) (\<lambda>_. each_operation (23 * n + 3))"
+  apply (rule SPEC_conseq[OF while_each_operation[where I = "\<lambda>(s, mu). s \<le> n \<and> mu = min_len_upto (alpha mem) finA s"
+        and E = "\<lambda>(s, mu). 23 * (n - s)" and B = "\<lambda>(s, mu). s < n" and cb = 1 and cf = "\<lambda>_ _. 20"]])
+  subgoal by (simp add: min_len_upto_def n1)
+  subgoal for st by (cases st) (simp only: prod.case, rule less_op_spec)
+  subgoal premises p for st
+  proof -
+    obtain s mu where st: "st = (s, mu)" by (cases st)
+    have sn: "s < n" "s < length finA" using p L by (simp_all add: st)
+    show ?thesis unfolding st
+      by (rule SPEC_conseq[OF min_len_body_spec[OF W sn]]) (use p sn in \<open>auto simp: st min_len_upto_Suc\<close>)
+  qed
+  subgoal for st by (cases st) (auto intro!: each_operation_mono)
+  done
+
+lemma min_len_prog_spec:
+  assumes W: "well_formed_memory mem" and L: "length finA = n"
+  shows "min_len_prog n mem finA \<le> SPEC (\<lambda>mu. mu = min_len_upto (alpha mem) finA n) (\<lambda>_. each_operation (23 * n + 10))"
+proof -
+  have n1: "n + 1 < word_bound" using n2_lt by simp
+  show ?thesis
+    unfolding min_len_prog_def SPEC_def
+    apply (spec_vcg rules: gwp_SPEC_final[OF add_op_spec] gwp_SPEC_final[OF min_len_loop_spec] gwp_case_prod)
+    apply (all \<open>(not_cost, rule L)?\<close>)
+    using n1 W apply (all \<open>(not_cost, (simp; fail))?\<close>)
+    apply (all \<open>(clarsimp)?\<close>)
+    apply (all \<open>(rule each_operation_leI, uc_le, simp; fail)?\<close>)
+    done
+qed
+
+lemma is_active_spec:
+  assumes W: "well_formed_memory mem" and s: "s < n" "s < length finA"
+  shows "is_active mem finA mu s \<le> SPEC (\<lambda>r. r = (finA ! s = 0 \<and> length (settled_order (alpha mem) s) = mu)) (\<lambda>_. each_operation 15)"
+  unfolding is_active_def SPEC_def arith_defs
+  apply (spec_vcg rules: read_write_rules nth_rule)
+  using W s apply (all \<open>(not_cost, (simp; fail))?\<close>)
+  apply (all \<open>(post' simps: )?\<close>)
+  done
+
 end
 
 end

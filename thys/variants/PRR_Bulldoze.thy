@@ -1332,6 +1332,110 @@ lemma fin_sound_mono:
   shows "fin_sound fin st'"
   using assms by (fastforce simp: fin_sound_def unsettled'_def)
 
+text \<open>The invariant of the Run loop of the Report-and-Run Phase, after the sources
+  below \<open>i\<close>: the sources of \<open>A\<close> among them have settled their target or are finished,
+  and every other row is as Report left it.\<close>
+definition run_inv :: "(nat \<Rightarrow> bool) \<Rightarrow> 'w prr_state \<Rightarrow> 'w prr_state \<Rightarrow> (nat \<Rightarrow> bool) \<Rightarrow> nat \<Rightarrow> 'w prr_state \<times> (nat \<Rightarrow> bool) \<Rightarrow> bool" where
+  "run_inv A st st' fin i Y \<longleftrightarrow> inv_rows (fst Y) \<and> fin_sound (snd Y) (fst Y)
+     \<and> (\<forall>v. (\<not> A v \<or> i \<le> v) \<longrightarrow> same_row st' (fst Y) v \<and> snd Y v = fin v)
+     \<and> (\<forall>v<i. A v \<longrightarrow> snd Y v \<or> settled_order (fst Y) v = settled_order st v @ [next_target st v])"
+
+lemma report_run_setup:
+  assumes I: "inv_bulldoze id inv_rows (st, fin)"
+  defines "A \<equiv> active id (st, fin)"
+  defines "st' \<equiv> report_on A st"
+  shows "inv_report_on A 0 st" "inv_rows st'" "fin_sound fin st'" "settled_order st' = settled_order st" "settled st' = settled st"
+    "\<And>v. \<not> A v \<Longrightarrow> stack st' v = stack st v"
+    "\<And>v. A v \<Longrightarrow> unsettled st' v \<noteq> {} \<Longrightarrow> stack st' v \<noteq> [] \<and> hd (stack st' v) = next_target st' v"
+    "\<And>v. A v \<Longrightarrow> unsettled st' v = {} \<Longrightarrow> stack st' v = []" "\<And>v. A v \<Longrightarrow> v < n"
+    "queue st' = []" "inv_report_on A m st'"
+proof -
+  have IR: "inv_rows st" "fin_sound fin st" using I by (auto simp: inv_bulldoze_def)
+  have RS: "report_set A st" using report_set_active[of "(st, fin)" id] IR(2) by (simp add: A_def)
+  show I0: "inv_report_on A 0 st" by (rule inv_rows_report_on[OF IR(1) RS])
+  note RC = report_on_correct[OF I0, folded st'_def]
+  note RF = report_on_frame[OF I0, folded st'_def]
+  show "inv_rows st'" using RC by (auto simp: inv_rows_def inv_report_on_def)
+  show "fin_sound fin st'" using fin_sound_same[OF IR(2) RF(2)] .
+  show "settled_order st' = settled_order st" "settled st' = settled st" "\<And>v. \<not> A v \<Longrightarrow> stack st' v = stack st v"
+    using RF by simp_all
+  show "\<And>v. A v \<Longrightarrow> unsettled st' v \<noteq> {} \<Longrightarrow> stack st' v \<noteq> [] \<and> hd (stack st' v) = next_target st' v"
+    "\<And>v. A v \<Longrightarrow> unsettled st' v = {} \<Longrightarrow> stack st' v = []"
+    using report_on_end[OF RC] by blast+
+  show "\<And>v. A v \<Longrightarrow> v < n" by (simp add: A_def active_def)
+  show "queue st' = []" "inv_report_on A m st'" using RC by simp_all
+qed
+
+lemma run_inv_step:
+  assumes I: "inv_bulldoze id inv_rows (st, fin)"
+  defines "A \<equiv> active id (st, fin)"
+  defines "st' \<equiv> report_on A st"
+  assumes JY: "run_inv A st st' fin i Y" and i: "i < n"
+  shows "run_inv A st st' fin (Suc i) (run_active A i Y)"
+proof -
+  note SU = report_run_setup[OF I, folded A_def st'_def]
+  have RF: "settled_order st' = settled_order st" "settled st' = settled st" using SU(4,5) .
+  have END: "A v \<Longrightarrow> unsettled st' v \<noteq> {} \<Longrightarrow> stack st' v \<noteq> [] \<and> hd (stack st' v) = next_target st' v"
+    "A v \<Longrightarrow> unsettled st' v = {} \<Longrightarrow> stack st' v = []" for v using SU(7,8) by blast+
+  have An: "A v \<Longrightarrow> v < n" for v using SU(9) .
+
+  obtain st'' fin'' where Y: "Y = (st'', fin'')" by (cases Y)
+  have J1: "inv_rows st''" "fin_sound fin'' st''"
+    "\<And>v. \<not> A v \<or> i \<le> v \<Longrightarrow> same_row st' st'' v \<and> fin'' v = fin v"
+    "\<And>v. v < i \<Longrightarrow> A v \<Longrightarrow> fin'' v \<or> settled_order st'' v = settled_order st v @ [next_target st v]"
+    using JY by (auto simp: run_inv_def Y)
+  show ?thesis
+  proof (cases "A i")
+    case False
+    then have "run_active A i Y = Y" by (simp add: run_active_def Y)
+    then show ?thesis using JY False by (auto simp: run_inv_def Y less_Suc_eq)
+  next
+    case True
+    have row: "same_row st' st'' i" "fin'' i = fin i" using J1(3)[of i] by auto
+    have so: "settled_order st'' i = settled_order st i" "settled st'' i = settled st i" "stack st'' i = stack st' i"
+      using row(1) RF(1,2) by (auto simp: same_row_def)
+    have tg: "next_target st'' i = next_target st i" "unsettled st'' i = unsettled st i"
+      using so(2) by (simp_all add: next_target'_def unsettled'_def)
+    have tg': "next_target st' i = next_target st i" "unsettled st' i = unsettled st i"
+      using RF(2) by (simp_all add: next_target'_def unsettled'_def)
+    show ?thesis
+    proof (cases "unsettled st i = {}")
+      case True': True
+      then have "stack st'' i = []" using END(2)[OF True] so(3) tg' by simp
+      then have res: "run_active A i Y = (st'', fin''(i := True))" using \<open>A i\<close> by (simp add: run_active_def Y)
+      have "fin_sound (fin''(i := True)) st''" using J1(2) True' tg(2) by (auto simp: fin_sound_def)
+      then show ?thesis using J1 res \<open>A i\<close> by (auto simp: run_inv_def less_Suc_eq)
+    next
+      case False
+      have h: "stack st'' i \<noteq> []" "hd (stack st'' i) = next_target st'' i"
+        using END(1)[OF True] False so(3) tg tg' by simp_all
+      have res: "run_active A i Y = (settle i (next_target st'' i) st'', fin'')" using \<open>A i\<close> h by (simp add: run_active_def Y)
+      have ne: "unsettled st'' i \<noteq> {}" using False tg by simp
+      note SR = settle_next_target_rows[OF J1(1) An[OF \<open>A i\<close>] ne]
+      have F'': "fin_sound fin'' (settle i (next_target st'' i) st'')"
+        by (rule fin_sound_mono[OF J1(2)]) (simp add: settle_simps)
+      have others: "same_row st' (settle i (next_target st'' i) st'') v \<and> fin'' v = fin v" if "\<not> A v \<or> Suc i \<le> v" for v
+      proof -
+        have vi: "v \<noteq> i" using that \<open>A i\<close> by auto
+        have "same_row st' st'' v \<and> fin'' v = fin v" using J1(3) that by auto
+        moreover have "same_row st'' (settle i (next_target st'' i) st'') v" by (rule settle_row_other[OF vi])
+        ultimately show ?thesis by (simp add: same_row_def)
+      qed
+      have old: "fin'' v \<or> settled_order (settle i (next_target st'' i) st'') v = settled_order st v @ [next_target st v]"
+        if "v < Suc i" "A v" for v
+      proof (cases "v = i")
+        case True then show ?thesis using SR(2) so(1) tg(1) by simp
+      next
+        case False then show ?thesis using J1(4)[of v] that SR(3)[OF False] by simp
+      qed
+      show ?thesis unfolding run_inv_def res using SR(1) F'' others old by auto
+    qed
+  qed
+qed
+
+lemma run_inv_0: "inv_bulldoze id inv_rows (st, fin) \<Longrightarrow> run_inv (active id (st, fin)) st (report_on (active id (st, fin)) st) fin 0 (report_on (active id (st, fin)) st, fin)"
+  using report_run_setup[of st fin] by (simp add: run_inv_def same_row_def)
+
 lemma report_run_phase_correct:
   assumes I: "inv_bulldoze id inv_rows X" and U: "\<exists>s<n. \<not> snd X s"
   shows "inv_bulldoze id inv_rows (report_run_phase X) \<and> remaining id (report_run_phase X) < remaining id X"
@@ -1351,70 +1455,13 @@ proof -
     "A v \<Longrightarrow> unsettled st' v = {} \<Longrightarrow> stack st' v = []" for v
     using report_on_end[OF RC] by blast+
   have An: "A v \<Longrightarrow> v < n" for v by (simp add: A_def active_def)
-  define J where "J i Y \<longleftrightarrow> inv_rows (fst Y) \<and> fin_sound (snd Y) (fst Y)
-     \<and> (\<forall>v. (\<not> A v \<or> i \<le> v) \<longrightarrow> same_row st' (fst Y) v \<and> snd Y v = fin v)
-     \<and> (\<forall>v<i. A v \<longrightarrow> snd Y v \<or> settled_order (fst Y) v = settled_order st v @ [next_target st v])" for i Y
-  have step: "J (Suc i) (run_active A i Y)" if JY: "J i Y" and i: "i < n" for i Y
-  proof -
-    obtain st'' fin'' where Y: "Y = (st'', fin'')" by (cases Y)
-    have J1: "inv_rows st''" "fin_sound fin'' st''"
-      "\<And>v. \<not> A v \<or> i \<le> v \<Longrightarrow> same_row st' st'' v \<and> fin'' v = fin v"
-      "\<And>v. v < i \<Longrightarrow> A v \<Longrightarrow> fin'' v \<or> settled_order st'' v = settled_order st v @ [next_target st v]"
-      using JY by (auto simp: J_def Y)
-    show ?thesis
-    proof (cases "A i")
-      case False
-      then have "run_active A i Y = Y" by (simp add: run_active_def Y)
-      then show ?thesis using JY False by (auto simp: J_def Y less_Suc_eq)
-    next
-      case True
-      have row: "same_row st' st'' i" "fin'' i = fin i" using J1(3)[of i] by auto
-      have so: "settled_order st'' i = settled_order st i" "settled st'' i = settled st i" "stack st'' i = stack st' i"
-        using row(1) RF(1,2) by (auto simp: same_row_def)
-      have tg: "next_target st'' i = next_target st i" "unsettled st'' i = unsettled st i"
-        using so(2) by (simp_all add: next_target'_def unsettled'_def)
-      have tg': "next_target st' i = next_target st i" "unsettled st' i = unsettled st i"
-        using RF(2) by (simp_all add: next_target'_def unsettled'_def)
-      show ?thesis
-      proof (cases "unsettled st i = {}")
-        case True': True
-        then have "stack st'' i = []" using END(2)[OF True] so(3) tg' by simp
-        then have res: "run_active A i Y = (st'', fin''(i := True))" using \<open>A i\<close> by (simp add: run_active_def Y)
-        have "fin_sound (fin''(i := True)) st''" using J1(2) True' tg(2) by (auto simp: fin_sound_def)
-        then show ?thesis using J1 res \<open>A i\<close> by (auto simp: J_def less_Suc_eq)
-      next
-        case False
-        have h: "stack st'' i \<noteq> []" "hd (stack st'' i) = next_target st'' i"
-          using END(1)[OF True] False so(3) tg tg' by simp_all
-        have res: "run_active A i Y = (settle i (next_target st'' i) st'', fin'')" using \<open>A i\<close> h by (simp add: run_active_def Y)
-        have ne: "unsettled st'' i \<noteq> {}" using False tg by simp
-        note SR = settle_next_target_rows[OF J1(1) An[OF \<open>A i\<close>] ne]
-        have F'': "fin_sound fin'' (settle i (next_target st'' i) st'')"
-          by (rule fin_sound_mono[OF J1(2)]) (simp add: settle_simps)
-        have others: "same_row st' (settle i (next_target st'' i) st'') v \<and> fin'' v = fin v" if "\<not> A v \<or> Suc i \<le> v" for v
-        proof -
-          have vi: "v \<noteq> i" using that \<open>A i\<close> by auto
-          have "same_row st' st'' v \<and> fin'' v = fin v" using J1(3) that by auto
-          moreover have "same_row st'' (settle i (next_target st'' i) st'') v" by (rule settle_row_other[OF vi])
-          ultimately show ?thesis by (simp add: same_row_def)
-        qed
-        have old: "fin'' v \<or> settled_order (settle i (next_target st'' i) st'') v = settled_order st v @ [next_target st v]"
-          if "v < Suc i" "A v" for v
-        proof (cases "v = i")
-          case True then show ?thesis using SR(2) so(1) tg(1) by simp
-        next
-          case False then show ?thesis using J1(4)[of v] that SR(3)[OF False] by simp
-        qed
-        show ?thesis unfolding J_def res using SR(1) F'' others old by auto
-      qed
-    qed
-  qed
+  define J where "J = run_inv A st st' fin"
+  have step: "J (Suc i) (run_active A i Y)" if "J i Y" "i < n" for i Y
+    using run_inv_step[of st fin i Y] that I by (simp add: J_def A_def st'_def X)
   have "J i (fold (run_active A) [0..<i] (st', fin))" if "i \<le> n" for i
     using that
   proof (induction i)
-    case 0
-    have "same_row st' st' v" for v by (simp add: same_row_def)
-    then show ?case using IR' F' by (simp add: J_def)
+    case 0 show ?case using run_inv_0[of st fin] I by (simp add: J_def A_def st'_def X)
   next
     case (Suc i) then show ?case using step by simp
   qed
@@ -1423,7 +1470,7 @@ proof -
   have JF: "inv_rows stf" "fin_sound finf stf"
     "\<And>v. \<not> A v \<Longrightarrow> same_row st' stf v \<and> finf v = fin v"
     "\<And>v. v < n \<Longrightarrow> A v \<Longrightarrow> finf v \<or> settled_order stf v = settled_order st v @ [next_target st v]"
-    using JN by (auto simp: J_def R)
+    using JN by (auto simp: J_def run_inv_def R)
   have inv: "inv_bulldoze id inv_rows (report_run_phase X)" using JF by (simp add: R inv_bulldoze_def)
   obtain a where a: "A a" using active_exists[OF U] by (auto simp: A_def)
   have term_le: "(if finf v then 0 else Suc n - length (settled_order stf v)) \<le> (if fin v then 0 else Suc n - length (settled_order st v))"
