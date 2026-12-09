@@ -649,6 +649,204 @@ proof -
   qed
 qed
 
+lemma fin_sound_step_dp: "step_post fst s S S' r \<Longrightarrow> fin_sound fin (fst S) \<Longrightarrow> fin_sound fin (fst S')"
+  by (cases "r = Settled") (auto simp: step_post_def fin_sound_def unsettled'_def)
+
+lemma bdp_step_prog_spec':
+  assumes W: "wf_dp X" and I: "inv_rows_dp (beta X)" and F: "fin_sound (fin_of finA) (fst (beta X))"
+    and s: "s < n" and L: "length finA = n"
+  shows "bdp_step_prog n finA s X \<le> SPEC (\<lambda>(Y, res). wf_dp Y
+        \<and> bulldoze_step_dp (fin_of finA) s (beta X) = (beta Y, res_of res)
+        \<and> psiBD (beta Y) + (if res = 0 then 10 else 0) \<le> psiBD (beta X) \<and> res \<le> 2)
+     (\<lambda>(Y, res). each_operation (if res = 0 then psiBD (beta X) - psiBD (beta Y) - 10
+        else 650 * out_degree s + 60 + psiBD (beta X) - psiBD (beta Y)))"
+proof -
+  obtain mem spA cA where X: "X = (mem, spA, cA)" by (metis prod.collapse)
+  have F': "fin_sound (fin_of finA) (alpha mem)" using F by (simp add: X)
+  show ?thesis unfolding X by (rule bdp_step_prog_spec[OF W[unfolded X] I[unfolded X] F' s L])
+qed
+
+lemma bdp_source_prog_spec:
+  assumes W: "wf_dp X" and I: "inv_rows_dp (beta X)" and F: "fin_sound (fin_of finA) (fst (beta X))"
+    and s: "s < n" and L: "length finA = n"
+  shows "bdp_source_prog n finA s X \<le> SPEC (\<lambda>(r, f). wf_dp r
+        \<and> bulldoze_source bulldoze_step_dp (fin_of finA) s (beta X) = (beta r, f) \<and> psiBD (beta r) \<le> psiBD (beta X))
+     (\<lambda>(r, f). each_operation (650 * out_degree s + 80 + psiBD (beta X) - psiBD (beta r)))"
+proof -
+  define fin where "fin = fin_of finA"
+  define C where "C = (\<lambda>(S :: nat dp_state, r). r = Settled)"
+  define G where "G = (\<lambda>(S, r :: bulldoze_result). bulldoze_step_dp fin s S)"
+  define Inv where "Inv = (\<lambda>(r, res). wf_dp r \<and> inv_rows_dp (beta r) \<and> fin_sound fin (fst (beta r)) \<and> res \<le> (2::nat)
+      \<and> while C G (beta r, res_of res) = while C G (beta X, Settled) \<and> psiBD (beta r) \<le> psiBD (beta X))"
+  define E where "E = (\<lambda>(r, res). (if res = (0::nat) then 650 * out_degree s + 70 else 0) + psiBD (beta r))"
+  have loop: "monadic_WHILEIT (\<lambda>_. True) bdp_source_cond (bdp_source_body n finA s) (X, 0)
+      \<le> SPEC (\<lambda>st. Inv st \<and> \<not> (case st of (r, res) \<Rightarrow> res = 0) \<and> E st \<le> E (X, 0)) (\<lambda>st. each_operation (E (X, 0) - E st + 1 + 2))"
+  proof (rule while_each_operation[where I = Inv and E = E and B = "\<lambda>(r, res). res = 0" and cb = 1
+        and cf = "\<lambda>(r, res) (r', res'). if res' = 0 then psiBD (beta r) - psiBD (beta r') - 10
+           else 650 * out_degree s + 60 + psiBD (beta r) - psiBD (beta r')"])
+    show "Inv (X, 0)" using W I F by (simp add: Inv_def fin_def res_of_def)
+  next
+    fix st :: "dp_arrays \<times> nat" assume "Inv st"
+    show "bdp_source_cond st \<le> SPEC (\<lambda>b. b = (case st of (r, res) \<Rightarrow> res = 0)) (\<lambda>_. each_operation 1)"
+      by (cases st) (simp only: bdp_source_cond_def prod.case, rule eq_op_spec)
+  next
+    fix st :: "dp_arrays \<times> nat" assume IS: "Inv st" and B: "case st of (r, res) \<Rightarrow> res = 0"
+    obtain r res where st: "st = (r, res)" by (cases st)
+    have J: "wf_dp r" "inv_rows_dp (beta r)" "fin_sound fin (fst (beta r))" "res = 0"
+      "while C G (beta r, Settled) = while C G (beta X, Settled)" "psiBD (beta r) \<le> psiBD (beta X)"
+      using IS B by (auto simp: Inv_def st res_of_def)
+    show "bdp_source_body n finA s st \<le> SPEC (\<lambda>s'. Inv s' \<and> (case st of (r, res) \<Rightarrow> \<lambda>(r', res'). if res' = 0 then psiBD (beta r) - psiBD (beta r') - 10
+           else 650 * out_degree s + 60 + psiBD (beta r) - psiBD (beta r')) s' + 1 + 2 + E s' \<le> E st)
+       (\<lambda>s'. each_operation ((case st of (r, res) \<Rightarrow> \<lambda>(r', res'). if res' = 0 then psiBD (beta r) - psiBD (beta r') - 10
+           else 650 * out_degree s + 60 + psiBD (beta r) - psiBD (beta r')) s'))"
+      unfolding st bdp_source_body_def prod.case
+      apply (rule SPEC_conseq[OF bdp_step_prog_spec'[OF J(1,2) J(3)[unfolded fin_def] s L]])
+      subgoal premises P for x
+      proof -
+        obtain r' res' where x: "x = (r', res')" by (cases x)
+        have P': "wf_dp r'" "bulldoze_step_dp fin s (beta r) = (beta r', res_of res')"
+          "psiBD (beta r') + (if res' = 0 then 10 else 0) \<le> psiBD (beta r)" "res' \<le> 2"
+          using P by (simp_all add: x fin_def)
+        have SP: "inv_rows_dp (beta r') \<and> step_post fst s (beta r) (beta r') (res_of res')"
+          using step_specD(2)[OF bulldoze_step_dp_spec J(2) _ s P'(2)] J(3) by simp
+        have "while C G (beta r, Settled) = while C G (G (beta r, Settled))" by (subst while_unfold) (simp add: C_def)
+        then have wh: "while C G (beta r', res_of res') = while C G (beta X, Settled)"
+          using J(5) P'(2) by (simp add: G_def)
+        have "Inv (r', res')" using P' SP wh J(6) fin_sound_step_dp[OF SP[THEN conjunct2] J(3)] by (simp add: Inv_def)
+        moreover have "(if res' = 0 then psiBD (beta r) - psiBD (beta r') - 10 else 650 * out_degree s + 60 + psiBD (beta r) - psiBD (beta r'))
+            + 1 + 2 + E (r', res') \<le> E (r, res)"
+          using P'(3) J(4) by (auto simp: E_def)
+        ultimately show ?thesis by (simp add: x)
+      qed
+      done
+  qed
+  have fin_res: "bulldoze_source bulldoze_step_dp fin s (beta X) = (beta r, res = 2)" if "Inv (r, res)" "res \<noteq> 0" for r res
+  proof -
+    have "while C G (beta r, res_of res) = (beta r, res_of res)" using that by (subst while_unfold) (simp add: C_def res_of_def)
+    then have "while C G (beta X, Settled) = (beta r, res_of res)" using that by (simp add: Inv_def)
+    moreover have "(res_of res = Finished) = (res = 2)" using that by (auto simp: Inv_def res_of_def)
+    ultimately show ?thesis by (simp add: bulldoze_source_def C_def G_def)
+  qed
+  show ?thesis
+    unfolding bdp_source_prog_def SPEC_def
+    apply (spec_vcg rules: gwp_SPEC_final[OF loop] gwp_SPEC_final[OF eq_op_spec] gwp_case_prod)
+    subgoal premises p for r mema ra rb
+    proof -
+      have J: "Inv (mema, ra)" "ra \<noteq> 0" using p by auto
+      have le: "psiBD (beta mema) \<le> psiBD (beta X)" using J(1) by (simp add: Inv_def)
+      have "E (X, 0) - E r + 1 + 2 + 1 \<le> 650 * out_degree s + 80 + psiBD (beta X) - psiBD (beta mema)"
+        using J le p by (simp add: E_def)
+      then show ?thesis using p by (simp only: add_0_left each_operation_add prod.case) (rule Some_le_SomeI, rule each_operation_mono)
+    qed
+    subgoal premises p for r mema ra rb
+    proof -
+      have J: "Inv (mema, ra)" "ra \<noteq> 0" using p by auto
+      have "bulldoze_source bulldoze_step_dp (fin_of finA) s (beta X) = (beta mema, ra = 2)"
+        using fin_res[OF J] by (simp add: fin_def)
+      then show ?thesis using p J(1) by (simp add: Inv_def)
+    qed
+    done
+qed
+
+
+lemma bdp_phase_body_spec:
+  assumes W: "wf_dp X" and I: "inv_bulldoze fst inv_rows_dp (beta X, fin_of finA)" and s: "s < n" and L: "length finA = n"
+  shows "bdp_phase_body n (s, X, finA) \<le> SPEC (\<lambda>(s', r, fA). s' = Suc s \<and> wf_dp r \<and> length fA = n
+        \<and> (beta r, fin_of fA) = phase_step bulldoze_step_dp s (beta X, fin_of finA) \<and> psiBD (beta r) \<le> psiBD (beta X))
+     (\<lambda>(s', r, fA). each_operation (650 * out_degree s + 100 + psiBD (beta X) - psiBD (beta r)))"
+proof -
+  have IR: "inv_rows_dp (beta X)" "fin_sound (fin_of finA) (fst (beta X))" using I by (auto simp: inv_bulldoze_def)
+  have sL: "s < length finA" using s L by simp
+  have s1: "s + 1 < word_bound" using s n2_lt by simp
+  have PS1: "finA ! s \<noteq> 0 \<Longrightarrow> phase_step bulldoze_step_dp s (beta X, fin_of finA) = (beta X, fin_of finA)"
+    by (simp add: phase_step_def fin_of_def)
+  have PS2: "finA ! s = 0 \<Longrightarrow> phase_step bulldoze_step_dp s (beta X, fin_of finA)
+      = (case bulldoze_source bulldoze_step_dp (fin_of finA) s (beta X) of (st', f) \<Rightarrow> (st', fin_of (if f then finA[s := Suc 0] else finA)))"
+    using fin_of_set_flag[OF sL] by (auto simp: phase_step_def fin_of_def fun_eq_iff split: prod.splits)
+  obtain mem spA cA where X: "X = (mem, spA, cA)" by (metis prod.collapse)
+  note PS1 = PS1[unfolded X] and PS2 = PS2[unfolded X]
+  have W': "wf_dp (mem, spA, cA)" and IR': "inv_rows_dp (beta (mem, spA, cA))" "fin_sound (fin_of finA) (alpha mem)"
+    using W IR by (simp_all add: X)
+  show ?thesis
+    unfolding bdp_phase_body_def SPEC_def eq_op_def X
+    apply (spec_vcg rules: nth_rule gwp_SPEC_final[OF bdp_source_prog_spec] set_flag_rule gwp_SPEC_final[OF add_op_spec] gwp_case_prod)
+    apply (all \<open>(not_cost, rule L)?\<close>)
+    using W' IR' s sL s1 apply (all \<open>(not_cost, (simp; fail))?\<close>)
+    apply (all \<open>(clarsimp)?\<close>)
+    apply (all \<open>(rule L)?\<close>)
+    apply (all \<open>(rule each_operation_leI, uc_le, simp; fail)?\<close>)
+    apply (all \<open>(insert L, simp add: PS1 PS2; fail)?\<close>)
+    done
+qed
+
+lemma bdp_phase_prog_spec:
+  assumes W: "wf_dp X" and I: "inv_bulldoze fst inv_rows_dp (beta X, fin_of finA)" and L: "length finA = n"
+  shows "bdp_phase_prog n X finA \<le> SPEC (\<lambda>(r, fA). wf_dp r \<and> length fA = n
+        \<and> (beta r, fin_of fA) = bulldoze_phase bulldoze_step_dp (beta X, fin_of finA) \<and> psiBD (beta r) \<le> psiBD (beta X))
+     (\<lambda>(r, fA). each_operation (650 * m' + 110 * n + psiBD (beta X) - psiBD (beta r) + 5))"
+proof -
+  define X0 where "X0 = (beta X, fin_of finA)"
+  define Inv where "Inv = (\<lambda>(s, r, fA). wf_dp r \<and> length fA = n \<and> s \<le> n
+      \<and> (beta r, fin_of fA) = fold (phase_step bulldoze_step_dp) [0..<s] X0 \<and> inv_bulldoze fst inv_rows_dp (beta r, fin_of fA)
+      \<and> psiBD (beta r) \<le> psiBD (beta X))"
+  define E where "E = (\<lambda>(s, r :: dp_arrays, fA :: nat list). 650 * (m' - off ! s) + 110 * (n - s) + psiBD (beta r))"
+  have loop: "monadic_WHILEIT (\<lambda>_. True) (\<lambda>(s, X, finA). less_op s n) (bdp_phase_body n) (0, X, finA)
+      \<le> SPEC (\<lambda>st. Inv st \<and> \<not> (case st of (s, r, fA) \<Rightarrow> s < n) \<and> E st \<le> E (0, X, finA)) (\<lambda>st. each_operation (E (0, X, finA) - E st + 1 + 2))"
+  proof (rule while_each_operation[where I = Inv and E = E and B = "\<lambda>(s, r, fA). s < n" and cb = 1
+        and cf = "\<lambda>(s, r, fA) (s', r', fA'). 650 * out_degree s + 100 + psiBD (beta r) - psiBD (beta r')"])
+    show "Inv (0, X, finA)" using W I L by (simp add: Inv_def X0_def)
+  next
+    fix st :: "nat \<times> dp_arrays \<times> nat list" assume "Inv st"
+    show "(case st of (s, X, finA) \<Rightarrow> less_op s n) \<le> SPEC (\<lambda>b. b = (case st of (s, r, fA) \<Rightarrow> s < n)) (\<lambda>_. each_operation 1)"
+      by (cases st) (simp only: prod.case, rule less_op_spec)
+  next
+    fix st :: "nat \<times> dp_arrays \<times> nat list" assume IS: "Inv st" and B: "case st of (s, r, fA) \<Rightarrow> s < n"
+    obtain s r fA where st: "st = (s, r, fA)" by (metis prod.collapse)
+    have J: "wf_dp r" "length fA = n" "s < n" "(beta r, fin_of fA) = fold (phase_step bulldoze_step_dp) [0..<s] X0"
+      "inv_bulldoze fst inv_rows_dp (beta r, fin_of fA)" "psiBD (beta r) \<le> psiBD (beta X)"
+      using IS B by (auto simp: Inv_def st)
+    have deg: "out_degree s = off ! Suc s - off ! s" "off ! Suc s \<le> m'" "off ! s \<le> off ! Suc s"
+      using out_degree_csr[OF J(3)] off_le_m[of "Suc s"] off_mono[OF J(3)] J(3) by simp_all
+    show "bdp_phase_body n st \<le> SPEC (\<lambda>s'. Inv s' \<and> (case st of (s, r, fA) \<Rightarrow> \<lambda>(s', r', fA'). 650 * out_degree s + 100
+        + psiBD (beta r) - psiBD (beta r')) s' + 1 + 2 + E s' \<le> E st)
+       (\<lambda>s'. each_operation ((case st of (s, r, fA) \<Rightarrow> \<lambda>(s', r', fA'). 650 * out_degree s + 100 + psiBD (beta r) - psiBD (beta r')) s'))"
+      unfolding st
+      apply (rule SPEC_conseq[OF bdp_phase_body_spec[OF J(1) J(5) J(3) J(2)]])
+      subgoal premises P for x
+      proof -
+        obtain s' r' fA' where x: "x = (s', r', fA')" by (metis prod.collapse)
+        have P': "s' = Suc s" "wf_dp r'" "length fA' = n"
+          "(beta r', fin_of fA') = phase_step bulldoze_step_dp s (beta r, fin_of fA)" "psiBD (beta r') \<le> psiBD (beta r)"
+          using P by (simp_all add: x)
+        have inv': "inv_bulldoze fst inv_rows_dp (beta r', fin_of fA')"
+          using phase_step_correct(1)[OF bulldoze_step_dp_spec J(5) J(3)] P'(4) by simp
+        have "Inv (s', r', fA')" using P' J inv' by (simp add: Inv_def)
+        moreover have "650 * out_degree s + 100 + psiBD (beta r) - psiBD (beta r') + 1 + 2 + E (s', r', fA') \<le> E (s, r, fA)"
+          using P'(1,5) deg J(3) by (simp add: E_def)
+        ultimately show ?thesis by (simp add: x)
+      qed
+      done
+  qed
+  show ?thesis
+    unfolding bdp_phase_prog_def SPEC_def
+    apply (spec_vcg rules: gwp_SPEC_final[OF loop] gwp_case_prod)
+    subgoal premises p for st s b r fA
+    proof -
+      have J: "Inv (s, r, fA)" "\<not> s < n" using p by auto
+      have le: "psiBD (beta r) \<le> psiBD (beta X)" using J(1) by (simp add: Inv_def)
+      have "E (0, X, finA) - E st + 1 + 2 \<le> 650 * m' + 110 * n + psiBD (beta X) - psiBD (beta r) + 5"
+        using p le by (simp add: E_def off_0)
+      then show ?thesis using p by (simp only: add_0_left prod.case) (rule Some_le_SomeI, rule each_operation_mono)
+    qed
+    subgoal premises p for st s b r fA
+    proof -
+      have J: "Inv (s, r, fA)" "\<not> s < n" using p by auto
+      then have "s = n" by (simp add: Inv_def)
+      then show ?thesis using p J by (simp add: Inv_def bulldoze_phase_def X0_def)
+    qed
+    done
+qed
+
 end
 
 end
