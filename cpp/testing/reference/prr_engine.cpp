@@ -258,7 +258,7 @@ std::optional<Matrix> with_reweighting(vertex_t n, std::span<const Edge> edges, 
                                        OperationCounts* counts) {
   const auto p = potential(n, edges);
   if (!p) return std::nullopt;
-  auto pot = [&](vertex_t v) { return (*p)[static_cast<std::size_t>(v)]; };
+  auto pot = [&](vertex_t v) { return (*p)[v]; };
   std::vector<Edge> reweighted(edges.begin(), edges.end());
   for (Edge& e : reweighted) e.weight += pot(e.from) - pot(e.to);
   Matrix d = apsp(n, reweighted, counts);

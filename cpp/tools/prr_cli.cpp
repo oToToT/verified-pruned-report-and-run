@@ -23,14 +23,20 @@ struct Input {
 };
 
 Input read_graph(std::istream& in) {
+  // Read as signed numbers, so that a negative count or vertex is an error rather than
+  // a huge unsigned value.
   Input g{};
-  std::int64_t m = 0;
-  if (!(in >> g.n >> m) || g.n < 0 || m < 0)
-    throw std::runtime_error("bad header, expected \"n m\"");
+  std::int64_t n = 0, m = 0;
+  if (!(in >> n >> m) || n < 0 || m < 0) throw std::runtime_error("bad header, expected \"n m\"");
+  g.n = static_cast<prr::vertex_t>(n);
   g.edges.resize(static_cast<std::size_t>(m));
-  for (prr::Edge& e : g.edges)
-    if (!(in >> e.from >> e.to >> e.weight))
-      throw std::runtime_error("bad edge line, expected \"u v w\"");
+  for (prr::Edge& e : g.edges) {
+    std::int64_t u = 0, v = 0;
+    if (!(in >> u >> v >> e.weight) || u < 0 || v < 0)
+      throw std::runtime_error("bad edge line, expected \"u v w\" with u, v >= 0");
+    e.from = static_cast<prr::vertex_t>(u);
+    e.to = static_cast<prr::vertex_t>(v);
+  }
   return g;
 }
 

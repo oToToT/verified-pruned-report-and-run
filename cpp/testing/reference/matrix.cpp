@@ -4,14 +4,14 @@
 
 namespace prr::reference {
 
-Matrix::Matrix(vertex_t n) : n_(n), cells_(static_cast<std::size_t>(n * n)) {}
+Matrix::Matrix(vertex_t n) : n_(n), cells_(n * n) {}
 
 std::optional<DistancePair>& Matrix::operator()(vertex_t s, vertex_t t) {
-  return cells_[static_cast<std::size_t>(s * n_ + t)];
+  return cells_[s * n_ + t];
 }
 
 const std::optional<DistancePair>& Matrix::operator()(vertex_t s, vertex_t t) const {
-  return cells_[static_cast<std::size_t>(s * n_ + t)];
+  return cells_[s * n_ + t];
 }
 
 bool agrees(const DistanceMatrix& verified, const Matrix& expected) {

@@ -141,9 +141,10 @@ void test_small_graphs() {
 }
 
 void test_preconditions() {
-  CHECK_THROWS(prr::CsrGraph::from_edges(-1, {}));
+  constexpr vertex_t kHuge = std::numeric_limits<vertex_t>::max();
+  CHECK_THROWS(prr::CsrGraph::from_edges(kHuge, {}));
   CHECK_THROWS(prr::CsrGraph::from_edges(2, std::vector<Edge>{{0, 2, 1}}));
-  CHECK_THROWS(prr::CsrGraph::from_edges(2, std::vector<Edge>{{-1, 0, 1}}));
+  CHECK_THROWS(prr::CsrGraph::from_edges(2, std::vector<Edge>{{kHuge, 0, 1}}));
 
   // (n+1) * (P + n*N) < 2^62. Without negative weights: (n+1) * max weight < 2^62,
   // so with n = 3 the largest weight is (2^62 - 1) / 4.

@@ -10,7 +10,7 @@ Matrix floyd_warshall(vertex_t n, std::span<const Edge> edges) {
   Matrix d(n);
   for (vertex_t v = 0; v < n; ++v) d(v, v) = DistancePair{0, 0};
   for (const Edge& e : edges) {
-    if (e.from < 0 || e.from >= n || e.to < 0 || e.to >= n)
+    if (e.from >= n || e.to >= n)
       throw std::invalid_argument("edge endpoint out of range");
     const DistancePair one{e.weight, 1};
     if (!d(e.from, e.to) || one < *d(e.from, e.to)) d(e.from, e.to) = one;

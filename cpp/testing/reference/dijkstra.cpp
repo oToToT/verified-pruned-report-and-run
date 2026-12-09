@@ -25,7 +25,7 @@ Matrix dijkstra_apsp(vertex_t n, std::span<const Edge> edges) {
       const auto [d, h, x] = heap.top();
       heap.pop();
       if (result(s, x) != DistancePair{d, h}) continue;
-      for (const Edge& e : adj.out(static_cast<std::size_t>(x))) {
+      for (const Edge& e : adj.out(x)) {
         const DistancePair cand{d + e.weight, h + 1};
         auto& cell = result(s, e.to);
         if (!cell || cand < *cell) {

@@ -23,7 +23,7 @@
 
 namespace prr {
 
-using vertex_t = std::int64_t;
+using vertex_t = std::size_t;
 using weight_t = std::int64_t;
 
 struct Edge {
@@ -50,11 +50,12 @@ class precondition_error : public std::invalid_argument {
 class CsrGraph {
  public:
   // Vertices are 0 ..< n. Self-loops are kept (a negative one is a negative cycle).
-  // Runs in O(n + m). Throws precondition_error for vertices out of range.
+  // Runs in O(n + m). Throws precondition_error for vertices out of range and for
+  // n >= 2^62.
   static CsrGraph from_edges(vertex_t n, std::span<const Edge> edges);
 
   vertex_t num_vertices() const noexcept { return n_; }
-  std::int64_t num_edges() const noexcept { return static_cast<std::int64_t>(targets_.size()); }
+  std::size_t num_edges() const noexcept { return targets_.size(); }
   std::span<const std::int64_t> offsets() const noexcept { return offsets_; }
   std::span<const std::int64_t> targets() const noexcept { return targets_; }
   std::span<const weight_t> weights() const noexcept { return weights_; }
