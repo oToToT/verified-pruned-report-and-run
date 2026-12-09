@@ -8,3 +8,4 @@ session PRR_Variants = PRR_Generic +
     "HOL-Library"
   theories
     PRR_Bulldoze
+    PRR_Double_Pruned
