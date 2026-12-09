@@ -121,11 +121,18 @@ The CLI `build/prr [FILE]` reads a graph from `FILE` or stdin. The format is `n 
 
 ### Tests and benchmark
 
-`cpp/testing/reference.hpp` declares unverified C++20 reference implementations (in `reference.cpp`):
+`cpp/testing/reference/` holds unverified C++20 reference implementations, one algorithm per file
+(`.hpp` and `.cpp`), all returning a `Matrix` of distance pairs (`matrix.hpp`):
 
-* PR&R written directly from Algorithms 3 and 4 of the paper.
-* Dijkstra on (distance, edges) pairs.
-* Bellman–Ford, Floyd–Warshall on pairs, and Johnson (Bellman–Ford, then the reference PR&R).
+| File | Algorithm | Weights |
+|---|---|---|
+| `pruned_report_and_run` | PR&R written directly from Algorithms 3 and 4 of the paper | non-negative |
+| `dijkstra` | `n` runs of Dijkstra on (distance, edges) pairs | non-negative |
+| `floyd_warshall` | Floyd–Warshall on (distance, edges) pairs | signed, no negative cycle |
+| `bellman_ford` | a potential from a virtual source, or a negative cycle | signed |
+| `johnson` | Bellman–Ford potential, then the reference PR&R | signed |
+
+`adjacency.hpp` groups the edges by source for PR&R and Dijkstra.
 
 `cpp/tests/prr_test.cpp` is a standalone test program with no framework. It covers:
 
@@ -142,44 +149,29 @@ The CLI `build/prr [FILE]` reads a graph from `FILE` or stdin. The format is `n 
 
 The test also passes under ASan/UBSan and valgrind.
 
-`cpp/bench/prr_bench.cpp` prints the median time in ms on random graphs, for the verified `prr::apsp` on
+`cpp/bench/prr_bench.cpp` prints the median wall-clock time on random graphs, for the verified `prr::apsp` on
 non-negative weights in `0..1000` and on signed weights (non-negative weights shifted by a random potential,
 so there is no negative cycle). On one core of the build container (median of 3 runs; of 5 for `n = 1000`):
 
-|    n |      m | CSR  | `apsp`, w ≥ 0 | reference PR&R | Dijkstra | `apsp`, signed w | reference Johnson |
-|-----:|-------:|-----:|--------------:|---------------:|---------:|-----------------:|------------------:|
-|  250 |   2500 | 0.01 |            19 |             16 |       10 |               16 |                15 |
-|  500 |   5000 | 0.03 |           119 |             99 |       46 |              111 |                95 |
-|  500 |  50000 | 0.34 |           499 |            487 |      133 |              494 |               483 |
-| 1000 |  10000 | 0.06 |           997 |            835 |      208 |              950 |               830 |
-| 1000 | 100000 | 1.88 |          3463 |           3175 |      664 |             3478 |              3207 |
+|    n |      m | CSR build (ms) | `apsp`, w ≥ 0 (ms) | reference PR&R (ms) | Dijkstra (ms) | `apsp`, signed w (ms) | reference Johnson (ms) |
+|-----:|-------:|---------------:|-------------------:|--------------------:|--------------:|----------------------:|-----------------------:|
+|  250 |   2500 |           0.01 |                 19 |                  16 |            10 |                    16 |                     15 |
+|  500 |   5000 |           0.03 |                119 |                  99 |            46 |                   111 |                     95 |
+|  500 |  50000 |           0.34 |                499 |                 487 |           133 |                   494 |                    483 |
+| 1000 |  10000 |           0.06 |                997 |                 835 |           208 |                   950 |                    830 |
+| 1000 | 100000 |           1.88 |               3463 |                3175 |           664 |                  3478 |                   3207 |
 
 The verified code is within about 10–20% of the hand-written reference PR&R, and the timings vary by about
 as much between runs. On these graphs signed weights cost about the same as non-negative ones: Bellman–Ford is
 `O(nm)` in the worst case, but it stops at the first pass that changes nothing (on non-negative weights, the
-first pass), and it is a small part of the time here. The
-binding's own work (CSR construction and checks) is negligible.
+first pass), and it is a small part of the time here. The binding's own work (building the CSR arrays
+and checking the bounds) is negligible.
 
 Dijkstra is still 3–6× faster on these graphs. PR&R is optimal in the *path-comparison* model: it uses
 `O(n(n+m))` additions and comparisons, against `O(nm + n² log n)` for Dijkstra. On random graphs, however,
 Dijkstra's heap holds few entries and stays in cache. PR&R works on several `n × n` matrices: the verified
 layout uses `13n²` words, which is 104 MB at `n = 1000`, and its accesses jump between rows. The guarantee
 here is the operation count, not the wall-clock time on a particular machine.
-
-### Why CSR?
-
-The input format was chosen to match the algorithm, and it also costs nothing in speed:
-
-* **Modelling.** CSR is three flat arrays of 64-bit words, which Isabelle/LLVM supports directly. The out-edges
-  of `x` are an index range, so "iterate over the out-edges of `x`" is a simple counted loop, and its
-  relation to the abstract edge set is one lemma (`out_neighbors_csr`). Edges are numbered `0 ..< m`, and PR&R keeps a
-  pointer `ptr[e]` per edge, which becomes a plain array indexed by the edge number. Adjacency lists of
-  pointers would need a heap-allocated linked structure in separation logic, for no gain.
-* **Speed.** CSR is also the standard format for static graphs in high-performance code. The out-edges of a
-  vertex are contiguous, so the scans in Settle and Initial Report read memory sequentially. The running
-  time is dominated by the `n × n` matrices anyway.
-* **Conversion.** CSR is cheap to build: `CsrGraph::from_edges` converts an edge list in `O(n + m)`, which
-  takes about 2 ms for `m = 100000` in the benchmark above.
 
 ## Repository layout
 
@@ -196,7 +188,8 @@ cpp/
   include/prr/prr.hpp     the C++20 binding (public header)
   src/prr.cpp             its implementation, and the runtime functions the generated code calls
   tools/prr_cli.cpp       the command-line tool build/prr
-  testing/                unverified references and random graphs, for the tests and the benchmark
+  testing/reference/      unverified reference implementations, one algorithm per file
+  testing/                random graphs, for the tests and the benchmark
   tests/prr_test.cpp      the standalone tests
   bench/prr_bench.cpp     the benchmark
 docs/proof-design.md      how the proof is organised, and where it departs from the paper

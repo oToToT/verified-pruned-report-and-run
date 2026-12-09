@@ -16,7 +16,12 @@
 #include <vector>
 
 #include "random_graphs.hpp"
-#include "reference.hpp"
+#include "reference/bellman_ford.hpp"
+#include "reference/dijkstra.hpp"
+#include "reference/floyd_warshall.hpp"
+#include "reference/johnson.hpp"
+#include "reference/matrix.hpp"
+#include "reference/pruned_report_and_run.hpp"
 
 namespace {
 

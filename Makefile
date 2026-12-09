@@ -32,7 +32,7 @@ OBJ := $(B)/obj
 
 THEORIES := $(shell find thys -name '*.thy' -o -name ROOT -o -name ROOTS)
 LIB      := $(B)/prr_llvm.o $(OBJ)/src/prr.o
-TESTING  := $(OBJ)/testing/reference.o $(OBJ)/testing/random_graphs.o
+TESTING  := $(patsubst cpp/%.cpp,$(OBJ)/%.o,$(wildcard cpp/testing/*.cpp cpp/testing/reference/*.cpp))
 
 .PHONY: all proof generic build run test bench clean distclean
 
