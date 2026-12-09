@@ -8,8 +8,8 @@ Masuda ([arXiv:2612.10885](https://arxiv.org/abs/2612.10885)).
   "negative cycle" or every distance, in `O(n(n+m))` operations.
 * **Fully verified.** The proof covers the result and an explicit bound on the running time. It contains
   no `sorry` and no `quick_and_dirty`.
-* **The paper's Section 6 variants.** Bulldoze, Double-Pruned and Bull+DP are verified as algorithms
-  (not yet as LLVM code).
+* **The paper's Section 6 variants.** Bulldoze is verified down to LLVM code too (`prr_bulldoze_apsp`,
+  same specification and bound, 2–3× faster). Double-Pruned and Bull+DP are verified as algorithms.
 
 ---
 
@@ -19,6 +19,7 @@ Masuda ([arXiv:2612.10885](https://arxiv.org/abs/2612.10885)).
 
 ```c
 int64_t *prr_apsp(uint64_t n, uint64_t m, const uint64_t *off, const uint64_t *dst, const int64_t *wt);
+int64_t *prr_bulldoze_apsp(/* same parameters */);   // the Bulldoze variant: same specification
 ```
 
 | | |
@@ -51,7 +52,8 @@ lemma apsp_result_iff:
 | Theorem | Level | Says |
 |---|---|---|
 | `apsp_impl_correct` | LLVM code | `prr_apsp` is correct and runs in `O(n(n+m))`, for signed 64-bit weights |
-| `prr_impl_correct` | LLVM code | The PR&R core, for non-negative 64-bit weights |
+| `bull_apsp_impl_correct` | LLVM code | `prr_bulldoze_apsp`: the same specification and bound, with the Bulldoze variant as the core |
+| `prr_impl_correct`, `bull_impl_correct` | LLVM code | The PR&R and Bulldoze cores, for non-negative 64-bit weights |
 | `prr_correct`, `prr_weight_ops` | algorithm | PR&R computes `δ` and the shortest-path tree for **any** ordered weight type, using at most `n(n+m)` additions and `2n(n+m)+2nm` key comparisons |
 | `johnson_None`, `johnson_Some` | algorithm | Bellman–Ford + reweighting + PR&R detects negative cycles exactly, and otherwise returns `δ` |
 | `prr_bulldoze_correct` | algorithm | The Bulldoze variant (§6.2) computes `δ` and the tree |
@@ -84,7 +86,7 @@ make bench-variants   # the Section 6 variants: time and operation counts
 ```
 
 * **Code is generated, not stored.** The LLVM code comes out of the proof itself: `export_llvm` in
-  `PRR_APSP.thy`.
+  `PRR_Export.thy`.
 * **First build.** It also builds the needed part of Isabelle/LLVM, which takes about 8 minutes on 4 cores.
 
 **C++20 binding** (`cpp/include/prr/prr.hpp`, unverified but small):
@@ -93,14 +95,15 @@ make bench-variants   # the Section 6 variants: time and operation counts
 std::vector<prr::Edge> edges{{0, 1, 4}, {0, 2, 2}, {2, 1, -3}};   // {from, to, weight}
 auto g = prr::CsrGraph::from_edges(3, edges);   // sorts by source, keeps the lightest parallel edge
 std::optional<prr::DistanceMatrix> d = prr::apsp(g);   // nullopt = negative cycle
+// prr::apsp(g, prr::Algorithm::bulldoze) runs the verified Bulldoze variant instead
 if (d) if (auto p = (*d)(0, 1)) std::cout << p->distance << ' ' << p->edges;   // -1 2
 ```
 
 `apsp` checks the theorem's size bounds exactly, using 128-bit arithmetic. If a bound fails, it throws
 `prr::precondition_error` instead of calling the verified code.
 
-**CLI:** `build/prr graph.txt`. The input is `n m` followed by `m` lines `u v w`. The CLI prints the
-distance matrix, or `negative cycle`.
+**CLI:** `build/prr [--algorithm=bulldoze] graph.txt`. The input is `n m` followed by `m` lines `u v w`.
+The CLI prints the distance matrix, or `negative cycle`.
 
 ---
 
@@ -133,25 +136,25 @@ is the median of 4 graphs.
 ```mermaid
 xychart-beta
   title "Time at n = 2048, ρ = 4 (ms, lower is better)"
-  x-axis ["verified PR&R", "PR&R", "Bulldoze", "Double-Pruned", "Bull+DP"]
+  x-axis ["verified PR&R", "verified Bulldoze", "PR&R", "Bulldoze", "Double-Pruned", "Bull+DP"]
   y-axis "ms" 0 --> 5000
-  bar [3127, 3645, 1555, 4693, 1427]
+  bar [2769, 1050, 2847, 1297, 4618, 1222]
 ```
 
-|   ρ | PR&R (ms) | Bulldoze | Double-Pruned | Bull+DP | comparisons / n²: PR&R → Bull+DP (paper) |
-|----:|----------:|---------:|--------------:|--------:|------------------------------------------|
-| 1.5 |       884 |  **491** |          1021 |     505 | 0.93 → 0.30 (0.89 → 0.30)                |
-|   2 |      1559 |  **779** |          1860 |     808 | 2.42 → 1.09 (2.44 → 1.08)                |
-|   4 |      3645 |     1555 |          4693 | **1427** | 9.24 → 4.97 (9.22 → 5.04)               |
-|   8 |      4457 | **1725** |          5528 |    1933 | 21.2 → 12.9 (21.2 → 12.6)                |
+|   ρ | **verified** PR&R (ms) | **verified** Bulldoze | PR&R | Bulldoze | Double-Pruned | Bull+DP | comparisons / n²: PR&R → Bull+DP (paper) |
+|----:|-----------------------:|----------------------:|-----:|---------:|--------------:|--------:|------------------------------------------|
+| 1.5 |                    769 |                   457 | 1053 |      534 |          1407 | **452** | 0.93 → 0.30 (0.89 → 0.30)                |
+|   2 |                   1647 |                   850 | 1604 |      834 |          2078 | **760** | 2.42 → 1.09 (2.44 → 1.08)                |
+|   4 |                   2769 |              **1050** | 2847 |     1297 |          4618 |    1222 | 9.24 → 4.97 (9.22 → 5.04)                |
+|   8 |                   4819 |                  1840 | 4628 | **1723** |          6090 |    1992 | 21.2 → 12.9 (21.2 → 12.6)                |
 
 * **The operation counts match the paper's Tables 1–2 within a few percent.**
-* **Bulldoze gives the real speed-up, 1.8–2.6×.** It skips Report for most settlements, which saves the
-  per-round scans.
-* **Double-Pruned is 15–30% slower** despite doing fewer operations. Every report pays for `Try`: a
+* **Bulldoze gives the real speed-up, 1.7–2.7×,** in the reference code and in the verified code alike. It
+  skips Report for most settlements, which saves the per-round scans.
+* **Double-Pruned is 30–60% slower** despite doing fewer operations. Every report pays for `Try`: a
   lookup, a cache check, and a wider key.
-* **Bull+DP does the fewest operations but is rarely the fastest.** The operation count is not what decides
-  the wall-clock time.
+* **Bull+DP does the fewest operations but is only about as fast as Bulldoze.** The operation count is not
+  what decides the wall-clock time.
 
 ---
 
@@ -168,11 +171,13 @@ flowchart LR
     Bulldoze[PRR_Bulldoze] --> DP[PRR_Double_Pruned] --> BDP[PRR_Bulldoze_Double_Pruned]
   end
   subgraph I["Implementation: Isabelle/LLVM with Time"]
-    Memory[PRR_Memory<br/>array layout, α] --> Base[PRR_Impl_Base] --> Core[PRR_Core<br/>phases as NREST programs] --> Main[PRR<br/>prr_impl_correct] --> APSP[PRR_APSP<br/>apsp_impl_correct, export]
+    Memory[PRR_Memory<br/>array layout, α] --> Base[PRR_Impl_Base] --> Core[PRR_Core<br/>phases as NREST programs] --> Main[PRR<br/>prr_impl_correct] --> APSP[PRR_APSP<br/>apsp_impl_correct]
+    APSP --> BImpl[PRR_Bulldoze_Impl<br/>bull_impl_correct] --> Export[PRR_Export<br/>bull_apsp_impl_correct, export]
   end
   Abstract --> Bulldoze
   Abstract --> Memory
   Johnson --> APSP
+  Bulldoze --> BImpl
 ```
 
 **Correctness.**
@@ -199,6 +204,9 @@ flowchart LR
 
 * The three variants reuse the abstract state.
 * The Bulldoze Phase is proved once, generically in the step function. Bulldoze and Bull+DP instantiate it.
+* The LLVM Bulldoze keeps the memory array of PR&R and adds one array of finished flags. Its rounds are
+  bounded by the shortest settled list, which grows every round. The potential gains a term
+  `Σ_s (n − |L[s]|)·deg(s)` that pays for the edges a Bulldoze step re-examines.
 
 [`docs/proof-design.md`](docs/proof-design.md) has the details.
 
@@ -221,9 +229,8 @@ condition the proof needs:
 
 ## 5. Scope and limitations
 
-* **The variants are verified as algorithms, not as LLVM code.** Their theorems cover correctness, but
-  not running time and not the implementation. The C++ variants in `cpp/testing/reference/` are
-  unverified.
+* **Double-Pruned and Bull+DP are verified as algorithms, not as LLVM code.** Their theorems cover
+  correctness, but not running time. The C++ variants in `cpp/testing/reference/` are unverified.
 * **Negative cycles are reported globally.** One anywhere in the graph makes the whole result "negative
   cycle". Per-pair `-∞` distances are not computed.
 * **The final triple states distances only.** Parents are proved correct at the algorithm level
@@ -241,7 +248,7 @@ condition the proof needs:
 ```
 thys/generic/      algorithm-level theories (PRR_Generic): graph, PR&R, Johnson
 thys/variants/     Bulldoze, Double-Pruned, Bull+DP (PRR_Variants)
-thys/impl/         the LLVM refinement: memory → base → core → main → apsp
+thys/impl/         the LLVM refinement: memory → base → core → main → apsp → variants → export
 thys/llvm_base/    the used part of Isabelle/LLVM with Time (linked)
 cpp/               C++20 binding, CLI, reference implementations, tests, benchmark
 docs/              proof design notes

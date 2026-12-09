@@ -2202,6 +2202,110 @@ proof -
   show "reachable v z \<Longrightarrow> z \<noteq> v \<Longrightarrow> parent prr_double_pruned v z = tree_parent v z" using RD(2) eq by (auto simp: inv_distance_dp_def)
 qed
 
+subsection \<open>Potentials for the running time\<close>
+
+text \<open>The potentials of PR\&R carry over: \<open>Settle\<close> without relaxations changes the
+  fields they read as \<open>settle\<close> does, \<open>Offer\<close> pushes at most one entry, and \<open>Try\<close>
+  changes only the tentative distances besides.\<close>
+
+lemma available_dp_settle_dp:
+  assumes "queue st = []" "available_dp (settle_dp v x st, a) u xt"
+  shows "available_dp (st, a) u xt"
+  using assms
+  by (cases "u = v") (auto simp: available_dp_def Let_def settle_dp_simps intro: in_dropWhile split: if_splits)
+
+lemma Phi_scan_dp_settle_dp:
+  assumes Q: "queue st = []"
+  shows "Phi_scan_dp (settle_dp v x st, a) \<le> Phi_scan_dp (st, a) + out_degree x"
+proof -
+  let ?u0 = "first_hop st v x"
+  let ?C' = "sources_via (settle_dp v x st)"
+  have Cle: "length (?C' y u) \<le> length (sources_via st y u) + (if u = ?u0 \<and> y = x then 1 else 0)" for y u
+    by (simp add: settle_dp_simps)
+  let ?f = "\<lambda>X u e. if available_dp X u (es!e) then Suc (length (sources_via (fst X) (fst (es!e)) u)) else 0"
+  have pt: "?f (settle_dp v x st, a) u e \<le> ?f (st, a) u e + (if u = ?u0 \<and> fst (es!e) = x then 1 else 0)" for u e
+    using available_dp_settle_dp[OF Q, of v x a u "es!e"] Cle[of "fst (es!e)" u] by auto
+  have "Phi_scan_dp (settle_dp v x st, a) \<le> (\<Sum>u<n. \<Sum>e<m. ?f (st, a) u e + (if u = ?u0 \<and> fst (es!e) = x then 1 else 0))"
+    unfolding Phi_scan_dp_def by (intro sum_mono) (rule pt)
+  also have "\<dots> = Phi_scan_dp (st, a) + (\<Sum>u<n. \<Sum>e<m. if u = ?u0 \<and> fst (es!e) = x then 1 else 0)"
+    by (simp add: Phi_scan_dp_def sum.distrib)
+  also have "(\<Sum>u<n. \<Sum>e<m. if u = ?u0 \<and> fst (es!e) = x then (1::nat) else 0)
+      = (\<Sum>u<n. if u = ?u0 then out_degree x else 0)"
+    by (rule sum.cong) (auto simp: count_source_out_degree[symmetric] intro: sum.cong)
+  also have "\<dots> \<le> out_degree x" by (simp add: sum.delta)
+  finally show ?thesis by simp
+qed
+
+lemma Phi_settle_settle_dp:
+  assumes "v < n" "x < n" "\<not> settled st v x"
+  shows "Phi_settle (settle_dp v x st) + Suc (out_degree x) = Phi_settle st"
+  unfolding Phi_settle_def settle_dp_simps
+proof (rule sum_lessThan_point_eq[OF assms(1)])
+  show "(\<Sum>y<n. if update2 (settled st) v x True v y then 0 else Suc (out_degree y)) + Suc (out_degree x)
+      = (\<Sum>y<n. if settled st v y then 0 else Suc (out_degree y))"
+    by (rule sum_lessThan_point_eq[OF assms(2)]) (use assms(3) in auto)
+qed auto
+
+lemma Phi_stack_settle_dp:
+  assumes "v < n"
+  shows "Phi_stack (settle_dp v x st) + (length (stack st v) - length (stack (settle_dp v x st) v)) = Phi_stack st"
+    "length (stack (settle_dp v x st) v) \<le> length (stack st v)"
+proof -
+  show le: "length (stack (settle_dp v x st) v) \<le> length (stack st v)"
+    by (simp add: settle_dp_simps length_dropWhile_le)
+  show "Phi_stack (settle_dp v x st) + (length (stack st v) - length (stack (settle_dp v x st) v)) = Phi_stack st"
+    unfolding Phi_stack_def
+    by (rule sum_lessThan_point_eq[OF assms]) (use le in \<open>auto simp: settle_dp_simps\<close>)
+qed
+
+lemma Phi_pointer_settle_dp[simp]: "Phi_pointer (settle_dp v x st) = Phi_pointer st"
+  by (simp add: Phi_pointer_def settle_dp_simps)
+
+lemma Phi_stack_offer_dp: "s < n \<Longrightarrow> Phi_stack (fst (offer_dp s t X)) \<le> Suc (Phi_stack (fst X))"
+proof (cases rule: offer_dp_cases[of s t X])
+  case nop then show ?thesis by simp
+next
+  case (push d)
+  assume sn: "s < n"
+  have "(\<Sum>j<n. length (stack (fst (offer_dp s t X)) j)) + 0 \<le> (\<Sum>j<n. (if j = s then Suc (length (stack (fst X) j)) else length (stack (fst X) j)))"
+    by (rule sum_lessThan_point[OF sn]) (use push(4) in \<open>auto simp: length_removeAll_less_eq\<close>)
+  also have "\<dots> = Suc (\<Sum>j<n. length (stack (fst X) j))"
+    using sn by (simp add: sum.distrib[symmetric] if_distrib sum.If_cases Int_absorb1)
+      (metis Diff_eq finite_lessThan lessThan_iff sum.remove)
+  finally show ?thesis by (simp add: Phi_stack_def)
+qed
+
+lemma offer_dp_Phi_other[simp]:
+  "Phi_settle (fst (offer_dp s t X)) = Phi_settle (fst X)" "Phi_pointer (fst (offer_dp s t X)) = Phi_pointer (fst X)"
+  by (simp_all add: Phi_settle_def Phi_pointer_def offer_dp_frame)
+
+lemma try_dp_Phi:
+  assumes "s < n"
+  shows "Phi_stack (fst (try_dp s x t e X)) \<le> Suc (Phi_stack (fst X))"
+    "Phi_settle (fst (try_dp s x t e X)) = Phi_settle (fst X)" "Phi_pointer (fst (try_dp s x t e X)) = Phi_pointer (fst X)"
+proof -
+  have "Phi_stack (fst (try_dp s x t e X)) \<le> Suc (Phi_stack (fst X)) \<and> Phi_settle (fst (try_dp s x t e X)) = Phi_settle (fst X)
+    \<and> Phi_pointer (fst (try_dp s x t e X)) = Phi_pointer (fst X)"
+  proof (cases rule: try_dp_cases[of s x t e X])
+    case skip then show ?thesis by simp
+  next
+    case (go Y)
+    have eq: "Phi_stack (fst Y) = Phi_stack (fst X)" "Phi_settle (fst Y) = Phi_settle (fst X)" "Phi_pointer (fst Y) = Phi_pointer (fst X)"
+      using go(2) by (auto simp: Phi_stack_def Phi_settle_def Phi_pointer_def relax_frame)
+    show ?thesis unfolding go(1) using Phi_stack_offer_dp[OF assms, of t Y] eq by simp
+  qed
+  then show "Phi_stack (fst (try_dp s x t e X)) \<le> Suc (Phi_stack (fst X))"
+    "Phi_settle (fst (try_dp s x t e X)) = Phi_settle (fst X)" "Phi_pointer (fst (try_dp s x t e X)) = Phi_pointer (fst X)"
+    by auto
+qed
+
+lemma Phi_scan_dp_le_empty: "(\<And>x u. sources_via (fst X) x u = []) \<Longrightarrow> Phi_scan_dp X \<le> n * m"
+proof -
+  assume "\<And>x u. sources_via (fst X) x u = []"
+  then have "Phi_scan_dp X \<le> (\<Sum>u<n. \<Sum>e<m. 1)" unfolding Phi_scan_dp_def by (intro sum_mono) auto
+  then show ?thesis by simp
+qed
+
 end
 
 end

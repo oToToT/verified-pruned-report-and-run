@@ -1,8 +1,9 @@
-// prr [FILE]
+// prr [--algorithm=standard|bulldoze] [FILE]
 //
 // Reads a graph ("n m", then m lines "u v w" with 0-based vertices and signed weights)
 // from FILE or stdin and prints either "negative cycle" or the distance matrix computed
-// by the verified code, one row per source ("inf" for unreachable).
+// by the verified code, one row per source ("inf" for unreachable). The algorithm is
+// PR&R (default) or one of its verified variations; the output is the same.
 #include <cstdio>
 #include <exception>
 #include <fstream>
@@ -57,12 +58,17 @@ void print(const prr::DistanceMatrix& d) {
 
 int main(int argc, char** argv) {
   const char* file = nullptr;
+  prr::Algorithm algorithm = prr::Algorithm::standard;
   for (int i = 1; i < argc; ++i) {
     const std::string_view arg = argv[i];
-    if (file == nullptr && !arg.starts_with("-")) {
+    if (arg == "--algorithm=standard") {
+      algorithm = prr::Algorithm::standard;
+    } else if (arg == "--algorithm=bulldoze") {
+      algorithm = prr::Algorithm::bulldoze;
+    } else if (file == nullptr && !arg.starts_with("-")) {
       file = argv[i];
     } else {
-      std::cerr << "usage: prr [FILE]\n";
+      std::cerr << "usage: prr [--algorithm=standard|bulldoze] [FILE]\n";
       return 2;
     }
   }
@@ -76,7 +82,7 @@ int main(int argc, char** argv) {
       in = read_graph(std::cin);
     }
     const auto g = prr::CsrGraph::from_edges(in.n, in.edges);
-    if (const auto d = prr::apsp(g)) {
+    if (const auto d = prr::apsp(g, algorithm)) {
       print(*d);
     } else {
       std::cout << "negative cycle\n";

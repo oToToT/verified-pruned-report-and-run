@@ -160,3 +160,26 @@ different speeds.
   first hop of the target makes the target exact (`guarded_relax_target`), and later
   relaxations keep it exact (`relax_keeps_exact`). The step then meets the same
   `step_spec`, so the Bulldoze Phase and the loop are reused unchanged.
+
+## Bulldoze in LLVM (`thys/impl/variants/PRR_Bulldoze_Impl.thy`)
+
+The LLVM Bulldoze reuses the memory array and the elementary steps of PR&R unchanged.
+The finished flags are a second array of `n` words, and a step returns Settled, Blocked
+or Finished as 0, 1 or 2.
+
+* **Which sources report.** The set `A` of the abstract proof (unfinished sources with
+  the fewest settled vertices) is not stored. Each round computes the minimum length
+  `mu` of the settled lists of the unfinished sources, and `s ∈ A` is checked on the fly
+  as `fin[s] = 0 ∧ |L[s]| = mu`.
+* **How many rounds.** `mu` grows by at least one every round
+  (`bulldoze_round_progress`), so there are at most `n` rounds. Each costs
+  `O(n + m)` besides what the potential pays for.
+* **The potential.** A Bulldoze step re-reads the pointers of all out-edges of `s`, and a
+  blocked step settles nothing. The potential of PR&R is extended by
+  `Phi_bull = Σ_s (n − |L[s]|)·deg(s)`, which drops by `deg(s)` whenever `s` settles a
+  vertex. A blocked step costs `O(deg(s))` and happens at most once per source per
+  round, so the round cost covers it.
+
+The final bound is the one of PR&R, `3000·(n+1)·(n+m+1)` for the core and
+`3100·(n+1)·(n+m+1)` with the signed-weight wrapper (`bull_apsp_impl_correct` in
+`thys/impl/export/PRR_Export.thy`).

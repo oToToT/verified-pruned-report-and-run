@@ -33,8 +33,7 @@ session PRR in "impl/main" = PRR_Core +
     PRR_Main
 
 (* All-pairs shortest paths with signed weights: Bellman-Ford with early exits, then
-   Johnson's reweighting and PR&R. Proves the final Hoare triple of prr_apsp and exports
-   it to build/generated/prr.ll (with the C header prr.h). *)
+   Johnson's reweighting and PR&R. Proves the final Hoare triple of prr_apsp. *)
 session PRR_APSP in "impl/apsp" = PRR +
   options [document = false, timeout = 0]
   sessions
@@ -42,8 +41,7 @@ session PRR_APSP in "impl/apsp" = PRR +
   theories
     PRR_APSP
 
-(* The LLVM implementations of the Section 6 variations of PR&R, and the export of all
-   functions to build/generated/prr.ll (with the C header prr.h). *)
+(* The LLVM implementations of the Section 6 variations of PR&R. *)
 session PRR_Variants_Impl in "impl/variants" = PRR_APSP +
   options [document = false, timeout = 0]
   sessions
@@ -51,3 +49,10 @@ session PRR_Variants_Impl in "impl/variants" = PRR_APSP +
     PRR_Variants
   theories
     PRR_Bulldoze_Impl
+
+(* The APSP entry points of the variations, and the export of all entry points to
+   build/generated/prr.ll (with the C header prr.h). *)
+session PRR_Export in "impl/export" = PRR_Variants_Impl +
+  options [document = false, timeout = 0]
+  theories
+    PRR_Export

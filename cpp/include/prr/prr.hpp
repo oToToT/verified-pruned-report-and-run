@@ -1,7 +1,8 @@
 // C++20 binding for the verified LLVM code (build/generated/prr.ll, made by `make proof`).
 //
-// The exported function prr_apsp is proved correct in Isabelle/LLVM with Time, by
-// theorem apsp_impl_correct in thys/impl/apsp/PRR_APSP.thy.
+// The exported functions are proved correct in Isabelle/LLVM with Time: prr_apsp by
+// theorem apsp_impl_correct in thys/impl/apsp/PRR_APSP.thy, and the variations by the
+// theorems in thys/impl/export/PRR_Export.thy. All have the same specification.
 //
 // The binding is not verified. It does three things:
 //   * it turns an edge list into the CSR form the theorems assume (no repeated
@@ -37,6 +38,13 @@ struct DistancePair {
   weight_t distance;
   std::int64_t edges;
   friend auto operator<=>(const DistancePair&, const DistancePair&) = default;
+};
+
+// The core algorithm: PR&R, or one of its variations from Section 6 of the paper. All
+// compute the same matrix.
+enum class Algorithm {
+  standard,  // Pruned Report-and-Run
+  bulldoze,  // its Bulldoze variation
 };
 
 // A precondition of the verified code does not hold for this input.
@@ -86,16 +94,16 @@ class DistanceMatrix {
   vertex_t n_;
   std::unique_ptr<std::int64_t, Free> data_;
 
-  friend std::optional<DistanceMatrix> apsp(const CsrGraph&);
+  friend std::optional<DistanceMatrix> apsp(const CsrGraph&, Algorithm);
 };
 
 // All-pairs shortest paths with signed weights, in O(n(n+m)): Bellman-Ford (stopping
 // after the first pass that changes nothing, so a single pass for non-negative weights),
-// Johnson's reweighting, then Pruned Report-and-Run.
+// Johnson's reweighting, then Pruned Report-and-Run (or the variation chosen).
 // nullopt iff the graph has a cycle of negative length.
 // Requires 24 + 13n^2 + 5n + 3m < 2^62 and (n+1) * (P + n*N) < 2^62, where P is the
 // largest positive weight and N the magnitude of the most negative one (each 0 if there
 // is none). For non-negative weights this is (n+1) * max weight < 2^62.
-std::optional<DistanceMatrix> apsp(const CsrGraph& g);
+std::optional<DistanceMatrix> apsp(const CsrGraph& g, Algorithm algorithm = Algorithm::standard);
 
 }  // namespace prr

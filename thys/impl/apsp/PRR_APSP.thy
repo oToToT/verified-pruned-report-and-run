@@ -1052,8 +1052,12 @@ text \<open>An update with a constant index goes through a function call.\<close
 definition int_update :: "int list \<Rightarrow> nat \<Rightarrow> int \<Rightarrow> (int list, ecost) nrest" where
   "int_update out i v = mop_array_upd out i v"
 
-definition apsp_prog :: "nat \<Rightarrow> nat \<Rightarrow> nat list \<Rightarrow> nat list \<Rightarrow> int list \<Rightarrow> (int list, ecost) nrest" where
-  "apsp_prog n m offA dA wA = doN {
+text \<open>The wrapper takes the shortest-path core as a parameter, so that the variations of
+  Section 6 reuse it.\<close>
+type_synonym core_prog = "nat \<Rightarrow> nat \<Rightarrow> nat list \<Rightarrow> nat list \<Rightarrow> nat list \<Rightarrow> (nat list, ecost) nrest"
+
+definition apsp_with :: "core_prog \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat list \<Rightarrow> nat list \<Rightarrow> int list \<Rightarrow> (int list, ecost) nrest" where
+  "apsp_with core n m offA dA wA = doN {
      sA \<leftarrow> source_prog n m offA;
      (h, below) \<leftarrow> bellman_ford_prog n m sA dA wA;
      ok \<leftarrow> potential_check m sA dA wA h below;
@@ -1063,9 +1067,12 @@ definition apsp_prog :: "nat \<Rightarrow> nat \<Rightarrow> nat list \<Rightarr
      out \<leftarrow> mop_array_new int64_assn 0 sz;
      MIf ok (doN {
        wl \<leftarrow> reweight_prog m sA dA wA h;
-       mem \<leftarrow> prr_prog n m offA dA wl;
+       mem \<leftarrow> core n m offA dA wl;
        output_prog n nn mem h out })
      (int_update out 0 1) }"
+
+definition apsp_prog :: "nat \<Rightarrow> nat \<Rightarrow> nat list \<Rightarrow> nat list \<Rightarrow> int list \<Rightarrow> (int list, ecost) nrest" where
+  "apsp_prog = apsp_with prr_prog"
 
 sepref_register output_body output_prog int_update apsp_prog
 
@@ -1082,7 +1089,7 @@ sepref_def out_impl is "uncurry4 output_prog" :: "nat64_assn\<^sup>k *\<^sub>a n
   apply (annot_snat_const "TYPE(64)")? by sepref
 
 sepref_def apsp_impl is "uncurry4 apsp_prog" :: "nat64_assn\<^sup>k *\<^sub>a nat64_assn\<^sup>k *\<^sub>a nat64_array_assn\<^sup>k *\<^sub>a nat64_array_assn\<^sup>k *\<^sub>a int64_array_assn\<^sup>k \<rightarrow>\<^sub>a int64_array_assn"
-  unfolding apsp_prog_def arith_defs nres_acost_bind_assoc
+  unfolding apsp_prog_def apsp_with_def arith_defs nres_acost_bind_assoc
   apply (annot_snat_const "TYPE(64)")? apply (annot_sint_const "TYPE(64)")? by sepref
 
 
@@ -1349,21 +1356,28 @@ lemma apsp_result_neg: "J.negative_cycle \<Longrightarrow> apsp_result ((replica
 lemma apsp_result_ok: "\<not> J.negative_cycle \<Longrightarrow> (\<forall>s<n. \<forall>t<n. apsp_out n mem s t = DW s t) \<Longrightarrow> output_invariant mem (n * n) out \<Longrightarrow> apsp_result out"
   using output_invariant_apsp_entry unfolding apsp_result_def by (auto simp: output_invariant_def)
 
-lemma apsp_prog_spec:
-  "apsp_prog n mm off dst wt \<le> SPEC apsp_result (\<lambda>_. each_operation (3100 * ((n + 1) * (n + mm + 1))))"
+lemma apsp_with_spec:
+  assumes core: "\<And>wl. \<not> J.negative_cycle \<Longrightarrow> wl = reweighted_weights \<Longrightarrow> core n mm off dst wl
+    \<le> SPEC (\<lambda>mem. (\<forall>s<n. \<forall>t<n. apsp_out n mem s t = DW s t) \<and> length mem = memory_size n mm)
+      (\<lambda>_. each_operation (3000 * ((n + 1) * (n + mm + 1))))"
+  shows "apsp_with core n mm off dst wt \<le> SPEC apsp_result (\<lambda>_. each_operation (3100 * ((n + 1) * (n + mm + 1))))"
 proof -
   have nn: "n * n < word_bound" "2 * (n * n) < word_bound" "2 * (n * n) + 1 < word_bound" using nn_lt' by simp_all
   show ?thesis
-    unfolding apsp_prog_def SPEC_def
+    unfolding apsp_with_def SPEC_def
     apply (spec_vcg rules: gwp_SPEC_final[OF source_prog_spec] gwp_SPEC_final[OF bellman_ford_prog_spec] gwp_case_prod
         gwp_SPEC_final[OF potential_check_spec] gwp_SPEC_final[OF mul_op_spec] gwp_SPEC_final[OF add_op_spec]
-        new_rule gwp_SPEC_final[OF reweight_prog_spec] gwp_SPEC_final[OF prr_prog_reweighted_weights]
+        new_rule gwp_SPEC_final[OF reweight_prog_spec] gwp_SPEC_final[OF core]
         gwp_SPEC_final[OF output_prog_spec] gwp_SPEC_final[OF int_update_spec])
     using nn apply (all \<open>(not_cost, (simp; fail))?\<close>)
     apply (all \<open>(rule Some_le_SomeI, rule each_operation_leI, uc_le, (simp add: algebra_simps; linarith?))?\<close>)
     apply (all \<open>(metis apsp_result_ok apsp_result_neg)\<close>)
     done
 qed
+
+lemma apsp_prog_spec:
+  "apsp_prog n mm off dst wt \<le> SPEC apsp_result (\<lambda>_. each_operation (3100 * ((n + 1) * (n + mm + 1))))"
+  unfolding apsp_prog_def by (rule apsp_with_spec, rule prr_prog_reweighted_weights)
 
 end
 
@@ -1418,10 +1432,5 @@ declare
   int_update_impl_def[llvm_inline]
   prr_impl_def[llvm_inline]
   narray_free_def[llvm_inline]
-
-export_llvm
-  "apsp_impl :: 64 word \<Rightarrow> 64 word \<Rightarrow> 64 word ptr \<Rightarrow> 64 word ptr \<Rightarrow> 64 word ptr \<Rightarrow> 64 word ptr llM"
-    is "int64_t *prr_apsp(int64_t, int64_t, int64_t*, int64_t*, int64_t*)"
-  file "../../../build/generated/prr.ll"
 
 end

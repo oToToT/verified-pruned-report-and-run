@@ -7,9 +7,9 @@
 #include <limits>
 
 extern "C" {
-// prr_apsp, generated together with prr.ll by the export_llvm command at the end of
-// thys/impl/apsp/PRR_APSP.thy. Its theorem states that the input arrays are left
-// unchanged, so passing pointers into const vectors is safe.
+// The entry points, generated together with prr.ll by the export_llvm command at the end
+// of thys/impl/export/PRR_Export.thy. Their theorems state that the input arrays are
+// left unchanged, so passing pointers into const vectors is safe.
 #include "prr.h"
 
 // Runtime support required by code generated with Isabelle/LLVM.
@@ -96,7 +96,7 @@ std::optional<DistancePair> DistanceMatrix::operator()(vertex_t s, vertex_t t) c
   return DistancePair{data_.get()[i], e - 1};
 }
 
-std::optional<DistanceMatrix> apsp(const CsrGraph& g) {
+std::optional<DistanceMatrix> apsp(const CsrGraph& g, Algorithm algorithm) {
   check_size(g);
   std::uint64_t pos = 0, neg = 0;  // P and N of the precondition
   for (weight_t w : g.weights()) {
@@ -111,8 +111,9 @@ std::optional<DistanceMatrix> apsp(const CsrGraph& g) {
         "weights too large: (n+1) * (P + n*N) must be below 2^62, where P is the largest "
         "positive weight and N the magnitude of the most negative one");
   // check_size bounds n and m below 2^62, so they fit the int64_t parameters.
-  std::int64_t* out = prr_apsp(static_cast<std::int64_t>(n), static_cast<std::int64_t>(g.num_edges()),
-                               mut(g.offsets()), mut(g.targets()), mut(g.weights()));
+  const auto entry = algorithm == Algorithm::bulldoze ? prr_bulldoze_apsp : prr_apsp;
+  std::int64_t* out = entry(static_cast<std::int64_t>(n), static_cast<std::int64_t>(g.num_edges()),
+                            mut(g.offsets()), mut(g.targets()), mut(g.weights()));
   DistanceMatrix result(g.num_vertices(), out);
   if (out[0] == 1) return std::nullopt;  // negative cycle
   return result;

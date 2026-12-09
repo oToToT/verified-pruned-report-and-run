@@ -48,12 +48,12 @@ thys/llvm_base/thys:
 	@test -d "$(LLVM_TIME)/thys" || { echo "Set LLVM_TIME to your isabelle_llvm_time checkout"; exit 1; }
 	ln -sfn "$(abspath $(LLVM_TIME))/thys" $@
 
-# export_llvm writes the code while PRR_APSP is checked, so an up-to-date session
+# export_llvm writes the code while PRR_Export is checked, so an up-to-date session
 # would not write it again: -c rebuilds the last session (about a minute); sessions whose
 # theories did not change are not checked again.
 $(GEN)/prr.ll $(GEN)/prr.h &: $(THEORIES) | thys/llvm_base/thys
 	@mkdir -p $(GEN)
-	$(ISABELLE) build -v $(BUILD_OPTS) -c -d thys PRR_APSP
+	$(ISABELLE) build -v $(BUILD_OPTS) -c -d thys PRR_Export
 	@touch $(GEN)/prr.ll $(GEN)/prr.h
 
 proof: $(GEN)/prr.ll

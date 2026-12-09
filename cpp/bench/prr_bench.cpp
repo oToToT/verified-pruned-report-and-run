@@ -19,7 +19,8 @@
 // Double-Pruned, Bull+DP) on the graphs of its Section 7: R random simple digraphs
 // G(N, M) with weights uniform in 1 ..= 10^9. For each implementation it prints the
 // median time and the mean numbers of distance comparisons and additions divided by N^2,
-// counted as in Section 7.
+// counted as in Section 7. The verified implementations ("verified" for PR&R,
+// "v-Bulldoze") are timed on the same graphs.
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -80,7 +81,7 @@ int variants(int reps, std::vector<std::pair<prr::vertex_t, std::int64_t>> sizes
       for (const std::int64_t twice_rho : {3, 4, 8, 16}) sizes.emplace_back(n, n * twice_rho / 2);
 
   std::printf("%d graphs per size; median time, mean operations / n^2\n\n", reps);
-  std::printf("%6s %8s %5s | %-9s %10s %12s %12s\n", "n", "m", "rho", "algorithm", "time (ms)",
+  std::printf("%6s %8s %5s | %-10s %10s %12s %12s\n", "n", "m", "rho", "algorithm", "time (ms)",
               "comparisons", "additions");
   bool ok = true;
   for (const auto& [n, m] : sizes) {
@@ -90,21 +91,23 @@ int variants(int reps, std::vector<std::pair<prr::vertex_t, std::int64_t>> sizes
           n, m, 1, 1000000000, static_cast<std::uint64_t>(n * 7919 + m * 31 + i)));
     const double n2 = static_cast<double>(n) * static_cast<double>(n);
     auto row = [&](const char* name, double ms, double cmp, double add) {
-      std::printf("%6lld %8lld %5.1f | %-9s %10.1f %12.3f %12.3f\n", static_cast<long long>(n),
+      std::printf("%6lld %8lld %5.1f | %-10s %10.1f %12.3f %12.3f\n", static_cast<long long>(n),
                   static_cast<long long>(m), static_cast<double>(m) / static_cast<double>(n), name, ms,
                   cmp, add);
     };
-    {  // the verified code, for comparison (no operation counts)
+    // The verified code, for comparison (no operation counts).
+    for (const auto& [name, algorithm] : {std::pair{"verified", prr::Algorithm::standard},
+                                          std::pair{"v-Bulldoze", prr::Algorithm::bulldoze}}) {
       std::vector<double> ts;
       for (const auto& g : graphs) {
         const auto start = Clock::now();
-        (void)prr::apsp(prr::CsrGraph::from_edges(n, g));
+        (void)prr::apsp(prr::CsrGraph::from_edges(n, g), algorithm);
         ts.push_back(std::chrono::duration<double, std::milli>(Clock::now() - start).count());
       }
       std::sort(ts.begin(), ts.end());
-      std::printf("%6lld %8lld %5.1f | %-9s %10.1f %12s %12s\n", static_cast<long long>(n),
-                  static_cast<long long>(m), static_cast<double>(m) / static_cast<double>(n),
-                  "verified", ts[ts.size() / 2], "-", "-");
+      std::printf("%6lld %8lld %5.1f | %-10s %10.1f %12s %12s\n", static_cast<long long>(n),
+                  static_cast<long long>(m), static_cast<double>(m) / static_cast<double>(n), name,
+                  ts[ts.size() / 2], "-", "-");
     }
     std::vector<std::optional<prr::reference::Matrix>> expected;
     for (const auto& [name, impl] : impls) {

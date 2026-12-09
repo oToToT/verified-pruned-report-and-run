@@ -186,12 +186,20 @@ void test_preconditions() {
   }
 }
 
-// Every PR&R variant (reference PR&R, Bulldoze, Double-Pruned, Bull+DP) agrees with the
-// verified code, including on whether there is a negative cycle.
+// The verified variations and every reference variant (PR&R, Bulldoze, Double-Pruned,
+// Bull+DP) agree with the verified PR&R, including on whether there is a negative cycle.
 void check_variants(vertex_t n, const std::vector<Edge>& edges) {
   using Variant = std::optional<prr::reference::Matrix> (*)(vertex_t, std::span<const Edge>,
                                                             prr::reference::OperationCounts*);
   const auto d = apsp(n, edges);
+  const auto g = prr::CsrGraph::from_edges(n, edges);
+  for (const prr::Algorithm a : {prr::Algorithm::bulldoze}) {
+    const auto v = prr::apsp(g, a);
+    CHECK(d.has_value() == v.has_value());
+    if (d && v)
+      for (vertex_t s = 0; s < n; ++s)
+        for (vertex_t t = 0; t < n; ++t) CHECK((*d)(s, t) == (*v)(s, t));
+  }
   for (const Variant variant :
        {Variant{&prr::reference::pruned_report_and_run}, Variant{&prr::reference::prr_bulldoze},
         Variant{&prr::reference::prr_double_pruned},
