@@ -1052,6 +1052,216 @@ proof -
     done
 qed
 
+subsection \<open>The rounds and the whole program\<close>
+
+lemma bdp_rounds_body_spec:
+  assumes W: "wf_dp X" and I: "inv_bulldoze fst inv_rows_dp (beta X, fin_of fA)"
+    and U: "\<exists>s<n. \<not> fin_of fA s" and L: "length fA = n"
+  shows "bdp_rounds_body n (go, X, fA) \<le> SPEC (\<lambda>(go', r, fA'). wf_dp r \<and> length fA' = n
+        \<and> (beta r, fin_of fA') = bulldoze_round bulldoze_step_dp report_run_phase_dp (beta X, fin_of fA)
+        \<and> go' = (\<exists>s<n. \<not> fin_of fA' s) \<and> psiBD (beta r) \<le> psiBD (beta X) + 1460 * m' + 236 * n + 75)
+     (\<lambda>(go', r, fA'). each_operation (1460 * m' + 236 * n + 75 + psiBD (beta X) - psiBD (beta r)))"
+proof -
+  define Y where "Y = bulldoze_phase bulldoze_step_dp (beta X, fin_of fA)"
+  have IY: "inv_bulldoze fst inv_rows_dp Y" using bulldoze_phase_correct(1)[OF bulldoze_step_dp_spec I] by (simp add: Y_def)
+  have R1: "\<forall>s<n. snd Y s \<Longrightarrow> bulldoze_round bulldoze_step_dp report_run_phase_dp (beta X, fin_of fA) = Y"
+    by (simp add: bulldoze_round_def Y_def)
+  have R2: "\<not> (\<forall>s<n. snd Y s) \<Longrightarrow> bulldoze_round bulldoze_step_dp report_run_phase_dp (beta X, fin_of fA) = report_run_phase_dp Y"
+    by (auto simp: bulldoze_round_def Y_def Let_def)
+  show ?thesis
+    unfolding bdp_rounds_body_def SPEC_def
+    apply (spec_vcg rules: gwp_SPEC_final[OF bdp_phase_prog_spec] gwp_SPEC_final[OF unfinished_prog_spec]
+        gwp_SPEC_final[OF bdp_rr_prog_spec] gwp_case_prod)
+    apply (all \<open>(not_cost, rule L)?\<close>)
+    using W I apply (all \<open>(not_cost, (simp; fail))?\<close>)
+    apply (all \<open>(not_cost, (simp add: Y_def[symmetric] IY; fail))?\<close>)
+    apply (all \<open>(clarsimp simp: Y_def[symmetric])?\<close>)
+    apply (all \<open>(insert IY R1 R2, auto simp: Y_def[symmetric]; fail)?\<close>)
+    apply (all \<open>(rule each_operation_leI, uc_le, simp, linarith?)?\<close>)
+    apply (all \<open>(linarith)?\<close>)
+    apply (all \<open>(rule L)?\<close>)
+    done
+qed
+
+
+lemma min_len_pos_bdp:
+  assumes I: "inv_bulldoze fst inv_rows_dp X" and U: "\<exists>s<n. \<not> snd X s"
+  shows "1 \<le> min_len fst X"
+proof -
+  obtain v where v: "v < n" "\<not> snd X v" "min_len fst X = length (settled_order (fst (fst X)) v)"
+    using min_len_in[OF U, where proj = fst] by blast
+  have "inv_row_dp (fst X) v" using I v(1) by (simp add: inv_bulldoze_def inv_rows_dp_def)
+  then show ?thesis using inv_row_dp_D(4) v(3) by simp
+qed
+
+lemma bdp_rounds_loop_spec:
+  assumes W: "wf_dp X" and I: "inv_bulldoze fst inv_rows_dp (beta X, fin_of fA)" and L: "length fA = n"
+    and go: "go = (\<exists>s<n. \<not> fin_of fA s)"
+  shows "monadic_WHILEIT (\<lambda>_. True) (\<lambda>(go, X, finA). RETURNT go) (bdp_rounds_body n) (go, X, fA)
+    \<le> SPEC (\<lambda>(go', r, fA'). wf_dp r \<and> inv_bulldoze fst inv_rows_dp (beta r, fin_of fA') \<and> (\<forall>s<n. fin_of fA' s)
+         \<and> psiBD (beta r) \<le> n * (1460 * m' + 236 * n + 85) + psiBD (beta X))
+      (\<lambda>(go', r, fA'). each_operation (n * (1460 * m' + 236 * n + 85) + psiBD (beta X) - psiBD (beta r) + 2))"
+proof -
+  have E0: "(if go then (n + 1 - min_len fst (beta X, fin_of fA)) * (1460 * m' + 236 * n + 85) else 0) \<le> n * (1460 * m' + 236 * n + 85)"
+  proof (cases go)
+    case True
+    then have "1 \<le> min_len fst (beta X, fin_of fA)" using min_len_pos_bdp[OF I] go by simp
+    then show ?thesis using True by (simp add: mult_le_mono1)
+  qed simp
+  show ?thesis
+  apply (rule SPEC_conseq[OF while_each_operation[where
+        I = "\<lambda>(go, r, fA'). wf_dp r \<and> length fA' = n \<and> inv_bulldoze fst inv_rows_dp (beta r, fin_of fA') \<and> go = (\<exists>s<n. \<not> fin_of fA' s)"
+        and E = "\<lambda>(go, r, fA'). (if go then (n + 1 - min_len fst (beta r, fin_of fA')) * (1460 * m' + 236 * n + 85) else 0) + psiBD (beta r)"
+        and B = "\<lambda>(go, r, fA'). go" and cb = 0
+        and cf = "\<lambda>(go, r, fA') (go', r', fA''). 1460 * m' + 236 * n + 75 + psiBD (beta r) - psiBD (beta r')"]])
+  subgoal using W I L go by simp
+  subgoal for st by (cases st) (simp only: prod.case, rule return_spec)
+  subgoal premises p for st
+  proof -
+    obtain g r fA' where st: "st = (g, r, fA')" by (metis prod.collapse)
+    have J: "wf_dp r" "length fA' = n" "inv_bulldoze fst inv_rows_dp (beta r, fin_of fA')" "g" "\<exists>s<n. \<not> fin_of fA' s"
+      using p st by auto
+    have U': "\<exists>s<n. \<not> snd (beta r, fin_of fA') s" using J(5) by simp
+    have mu: "min_len fst (beta r, fin_of fA') \<le> n" using min_len_le_n[OF bulldoze_step_dp_spec J(3) U'] .
+    show ?thesis unfolding st
+      apply (rule SPEC_conseq[OF bdp_rounds_body_spec[OF J(1) J(3) J(5) J(2)]])
+      subgoal premises q for x
+      proof -
+        obtain g' r' fA'' where x: "x = (g', r', fA'')" by (metis prod.collapse)
+        have Q: "wf_dp r'" "length fA'' = n"
+          "(beta r', fin_of fA'') = bulldoze_round bulldoze_step_dp report_run_phase_dp (beta r, fin_of fA')"
+          "g' = (\<exists>s<n. \<not> fin_of fA'' s)" "psiBD (beta r') \<le> psiBD (beta r) + 1460 * m' + 236 * n + 75"
+          using q by (simp_all add: x)
+        have inv': "inv_bulldoze fst inv_rows_dp (beta r', fin_of fA'')"
+          using bulldoze_round_correct[OF bulldoze_step_dp_spec report_run_dp_spec J(3) U'] Q(3) by simp
+        have prog: "min_len fst (beta r, fin_of fA') < min_len fst (beta r', fin_of fA'')" if g': g'
+        proof -
+          have "\<exists>s<n. \<not> snd (bulldoze_round bulldoze_step_dp report_run_phase_dp (beta r, fin_of fA')) s"
+            using Q(4) g' by (simp add: Q(3)[symmetric])
+          from bulldoze_round_progress[OF bulldoze_step_dp_spec report_run_dp_progress J(3) U' this] show ?thesis by (simp add: Q(3)[symmetric])
+        qed
+        have M: "(if g' then (n + 1 - min_len fst (beta r', fin_of fA'')) * (1460 * m' + 236 * n + 85) else 0) + (1460 * m' + 236 * n + 85)
+            \<le> (n + 1 - min_len fst (beta r, fin_of fA')) * (1460 * m' + 236 * n + 85)"
+          by (rule round_measure[OF mu prog])
+        show ?thesis using Q inv' M J(4) by (simp add: x)
+      qed
+      done
+  qed
+  subgoal premises p for st
+  proof -
+    obtain a b c where st: "st = (a, b, c)" by (metis prod.collapse)
+    have na: "a = False" using p st by auto
+    have P: "wf_dp b" "inv_bulldoze fst inv_rows_dp (beta b, fin_of c)" "\<forall>s<n. fin_of c s"
+      "psiBD (beta b) \<le> (if go then (n + 1 - min_len fst (beta X, fin_of fA)) * (1460 * m' + 236 * n + 85) else 0) + psiBD (beta X)"
+      using p st by auto
+    define K where "K = (if go then (n + 1 - min_len fst (beta X, fin_of fA)) * (1460 * m' + 236 * n + 85) else 0)"
+    have K1: "K \<le> n * (1460 * m' + 236 * n + 85)" using E0 by (simp only: K_def)
+    have K2: "psiBD (beta b) \<le> K + psiBD (beta X)" using P(4) by (simp only: K_def)
+    show ?thesis unfolding st
+      apply (simp only: prod.case na if_False K_def[symmetric] add_0_left add_0_right)
+      apply (intro conjI each_operation_mono)
+      apply (all \<open>insert P(1-3) K1 K2\<close>)
+      apply (all \<open>assumption | linarith\<close>)
+      done
+  qed
+  done
+qed
+
+
+lemma bdp_rounds_prog_spec:
+  assumes W: "wf_dp X" and I: "inv_bulldoze fst inv_rows_dp (beta X, fin_of fA)" and L: "length fA = n"
+  shows "bdp_rounds_prog n X fA \<le> SPEC (\<lambda>(r, fA'). wf_dp r \<and> inv_bulldoze fst inv_rows_dp (beta r, fin_of fA')
+        \<and> (\<forall>s<n. fin_of fA' s) \<and> psiBD (beta r) \<le> n * (1460 * m' + 236 * n + 85) + psiBD (beta X))
+     (\<lambda>(r, fA'). each_operation (8 * n + 10 + n * (1460 * m' + 236 * n + 85) + psiBD (beta X) - psiBD (beta r)))"
+  unfolding bdp_rounds_prog_def SPEC_def
+  apply (spec_vcg rules: gwp_SPEC_final[OF unfinished_prog_spec] gwp_SPEC_final[OF bdp_rounds_loop_spec] gwp_case_prod)
+  apply (all \<open>(not_cost, rule L)?\<close>)
+  using W I apply (all \<open>(not_cost, (simp; fail))?\<close>)
+  apply (all \<open>(clarsimp)?\<close>)
+  apply (all \<open>(simp only: each_operation_add, rule each_operation_mono, linarith)?\<close>)
+  done
+
+
+lemma rows_dp_final:
+  assumes I: "inv_rows_dp X" and un: "unsettled (fst X) v = {}" and v: "v < n"
+  shows "distance (fst X) v z = \<delta> v z"
+proof -
+  have RV: "inv_row_dp X v" using I v by (simp add: inv_rows_dp_def)
+  note RD = inv_row_dp_D[OF RV]
+  have eq: "set (settled_order (fst X) v) = reachable_set v" using inv_settled_order_full_iff[OF RD(1)] un by simp
+  show ?thesis
+  proof (cases "reachable v z")
+    case True then show ?thesis using RD(2) eq by (auto simp: inv_distance_dp_def)
+  next
+    case False
+    then have zL: "z \<notin> set (settled_order (fst X) v)" using eq by simp
+    have "distance (fst X) v z = None" using distance_dp_lower(1)[OF RD(1) RD(2) zL] False by blast
+    moreover have "\<delta> v z = None" using False by (simp add: delta_None_iff)
+    ultimately show ?thesis by simp
+  qed
+qed
+
+lemma psiBD_init: "psiBD (fold init_source_dp [0..<n] initial_state, initial_aux) \<le> 800 * (n * (n + m')) + 1340 * (n * m')"
+  using psiD_init Phi_bull_le[of "fold init_source_dp [0..<n] initial_state"] unfolding psiBD_def by simp
+
+lemma bdp_final_arith:
+  assumes "x \<le> 800 * (n * (n + m')) + 1340 * (n * m')"
+  shows "memory_size n m' + (20 * n + (25 * m' + 600)) + (135 * n + 5 + (Suc 0 + (n * n + 5 + (m' + 5 + (n + 5
+      + (8 * n + (10 + (n * (1460 * m' + (236 * n + 85)) + x)) - y)))))) \<le> 5000 + (10000 * n + (5000 * m' + 5000 * (n * (n + m'))))"
+proof -
+  have f: "n * (1460 * m' + (236 * n + 85)) = 1460 * (m' * n) + 236 * (n * n) + 85 * n" by (simp add: algebra_simps)
+  have g: "800 * (n * (n + m')) + 1340 * (n * m') = 800 * (n * n) + 2140 * (m' * n)" by (simp add: algebra_simps)
+  have h: "5000 * (n * (n + m')) = 5000 * (n * n) + 5000 * (m' * n)" by (simp add: algebra_simps)
+  have k: "8 * n + (10 + (n * (1460 * m' + (236 * n + 85)) + x)) - y \<le> 8 * n + (10 + (n * (1460 * m' + (236 * n + 85)) + x))" by simp
+  have ms: "memory_size n m' = 24 + 13 * (n * n) + 5 * n + 3 * m'" by (rule memory_size_eq)
+  from assms have a: "x \<le> 800 * (n * n) + 2140 * (m' * n)" using g by simp
+  show ?thesis using a k ms f h by linarith
+qed
+
+lemma bdp_prog_spec:
+  "bdp_prog n m' off dst wt \<le> SPEC (\<lambda>r. (\<forall>s<n. \<forall>t<n. apsp_out n r s t = \<delta> s t) \<and> length r = memory_size n m')
+     (\<lambda>_. each_operation (5000 * ((n + 1) * (n + m' + 1))))"
+proof -
+  have fin: "\<forall>s<n. \<forall>t<n. apsp_out n r s t = \<delta> s t"
+    if "inv_bulldoze fst inv_rows_dp (beta (r, spA, cA), fin_of fA)" "\<forall>s<n. fin_of fA s" for r spA cA fA
+  proof (intro allI impI)
+    fix s t assume st: "s < n" "t < n"
+    have I: "inv_rows_dp (beta (r, spA, cA))" "fin_sound (fin_of fA) (alpha r)" using that(1) by (auto simp: inv_bulldoze_def)
+    have "unsettled (alpha r) s = {}" using I(2) that(2) st by (auto simp: fin_sound_def)
+    then have "distance (alpha r) s t = \<delta> s t" using rows_dp_final[OF I(1), of s t] st by simp
+    then show "apsp_out n r s t = \<delta> s t" using distance_apsp_out[OF st] by simp
+  qed
+  have init_inv: "inv_bulldoze fst inv_rows_dp ((fold init_source_dp [0..<n] initial_state, initial_aux), fin_of (replicate n 0))"
+    using init_round_dp by (simp add: inv_bulldoze_def inv_round_dp_def fin_sound_def fin_of_def)
+  have nn: "n * n < word_bound" using nn_lt .
+  have e: "5000 * ((n + 1) * (n + m' + 1)) = 5000 + (10000 * n + (5000 * m' + 5000 * (n * (n + m'))))"
+    by (simp add: algebra_simps)
+  show ?thesis
+    unfolding bdp_prog_def SPEC_def
+    apply (spec_vcg rules: gwp_SPEC_final[OF setup_prog_spec] gwp_SPEC_final[OF init_dp_prog_spec] new_rule
+        gwp_SPEC_final[OF mul_op_spec] gwp_SPEC_final[OF bdp_rounds_prog_spec] gwp_case_prod)
+    using init_mem nn apply (all \<open>(not_cost, (simp; fail))?\<close>)
+    apply (all \<open>(not_cost, (simp add: beta_init init_inv; fail))?\<close>)
+    apply (all \<open>(clarsimp simp: well_formed_memory_len beta_init fin)?\<close>)
+    apply (all \<open>(rule each_operation_leI, uc_le)?\<close>)
+    apply (all \<open>(rule bdp_final_arith[OF psiBD_init])?\<close>)
+    done
+qed
+
+text \<open>The end-to-end result for Bull+DP: the same output as the base algorithm, in
+  \<open>O(n (n + m))\<close> with a larger constant.\<close>
+theorem bdp_impl_correct:
+  "llvm_htriple
+     ($each_operation (5000 * ((n + 1) * (n + m' + 1)))
+      ** hn_ctxt nat64_assn n ni ** hn_ctxt nat64_assn m' mi ** hn_ctxt nat64_array_assn off offi ** hn_ctxt nat64_array_assn dst dsti ** hn_ctxt nat64_array_assn wt wti)
+     (bdp_impl ni mi offi dsti wti)
+     (\<lambda>r. (EXS mem. \<up>((\<forall>s<n. \<forall>t<n. apsp_out n mem s t = \<delta> s t) \<and> length mem = memory_size n m') ** nat64_array_assn mem r)
+      ** hn_ctxt nat64_assn n ni ** hn_ctxt nat64_assn m' mi ** hn_ctxt nat64_array_assn off offi ** hn_ctxt nat64_array_assn dst dsti ** hn_ctxt nat64_array_assn wt wti)"
+  apply (rule ht_from_hnr_simple)
+  apply (rule hn_refine_ref)
+   apply (rule bdp_impl.refine[to_hnr, unfolded APP_def PR_CONST_def])
+  using bdp_prog_spec unfolding SPEC_REST_emb'_conv .
+
 end
 
 end
