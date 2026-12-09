@@ -46,6 +46,7 @@ enum class Algorithm {
   standard,       // Pruned Report-and-Run
   bulldoze,       // its Bulldoze variation
   double_pruned,  // its Double-Pruned variation
+  bulldoze_double_pruned,  // the two combined (Bull+DP)
 };
 
 // A precondition of the verified code does not hold for this input.

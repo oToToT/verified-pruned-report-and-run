@@ -113,6 +113,7 @@ std::optional<DistanceMatrix> apsp(const CsrGraph& g, Algorithm algorithm) {
   // check_size bounds n and m below 2^62, so they fit the int64_t parameters.
   const auto entry = algorithm == Algorithm::bulldoze        ? prr_bulldoze_apsp
                      : algorithm == Algorithm::double_pruned ? prr_double_pruned_apsp
+                     : algorithm == Algorithm::bulldoze_double_pruned ? prr_bulldoze_double_pruned_apsp
                                                              : prr_apsp;
   std::int64_t* out = entry(static_cast<std::int64_t>(n), static_cast<std::int64_t>(g.num_edges()),
                             mut(g.offsets()), mut(g.targets()), mut(g.weights()));
