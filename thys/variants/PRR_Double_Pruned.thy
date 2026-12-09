@@ -1444,6 +1444,778 @@ proof -
   show ?thesis unfolding inv_report_dp_on_def using FI[folded res] Cs Ps Os RS IRs by blast
 qed
 
+text \<open>Lemmas 4 and 7: when \<open>Q\<close> is empty, every source of \<open>A\<close> with an unsettled vertex
+  has its target at the top of its stack, with the exact key.\<close>
+lemma report_dp_on_end_top_le_target:
+  assumes I: "inv_report_dp_on A m X" and Q: "queue (fst X) = []"
+  shows "A v \<Longrightarrow> unsettled (fst X) v \<noteq> {} \<Longrightarrow> top_le_target_dp X v"
+proof (induction "edge_count v (next_target (fst X) v)" arbitrary: v rule: less_induct)
+  case less
+  note D = inv_report_dp_on_D[OF I]
+  have v: "v < n" using report_set_D(1)[OF D(10) less.prems(1)] .
+  define t where "t = next_target (fst X) v"
+  define u where "u = tree_first_hop v t"
+  have LV: "inv_settled_order (length (settled_order (fst X) v)) (fst X) v" using D(2)[OF v] .
+  have vL: "v \<in> set (settled_order (fst X) v)" using inv_row_dp_D(5)[OF D(1)[OF v]] .
+  have tvu: "t \<in> unsettled (fst X) v" using next_target_props(1)[OF less.prems(2)] t_def by simp
+  have tv': "reachable v t" "t \<notin> set (settled_order (fst X) v)" using tvu inv_settled_order_unsettled[OF LV] by auto
+  have tv: "t \<noteq> v" "reachable v t" using tv' vL by auto
+  note SE = tree_first_hop_edge[OF tv(2) tv(1)]
+  obtain e where e: "e < m" "es!e = (v,u)" using SE(1) u_def by (auto simp: in_set_conv_nth)
+  have O: "obligation_dp X v" using I e v less.prems by (auto simp: inv_report_dp_on_def u_def t_def)
+  show ?case
+  proof (cases "t \<in> set (settled_order (fst X) u)")
+    case True then show ?thesis using O by (simp add: obligation_dp_def Let_def t_def u_def)
+  next
+    case False
+    have disj: "top_le_target_dp X v \<or> \<not> top_le_target_dp X u" using O False Q by (auto simp: obligation_dp_def Let_def t_def u_def)
+    have un: "u < n" using SE(1) E_V u_def by auto
+    have on_tree_path: "on_tree_path v t u" using tree_first_hop_props(1)[OF tv(2) tv(1)] u_def by simp
+    have LU: "inv_settled_order (length (settled_order (fst X) u)) (fst X) u" using D(2)[OF un] .
+    have tu: "t \<in> unsettled (fst X) u" using path_prefix(2)[OF LV LU less.prems(2) t_def on_tree_path False] .
+    have len: "length (settled_order (fst X) v) \<le> length (settled_order (fst X) u)"
+      using report_set_D(2)[OF D(10) less.prems un] tu by blast
+    note PP = path_prop_rows[OF LV LU less.prems(2) t_def on_tree_path False len]
+    have Au: "A u"
+    proof -
+      have "length (settled_order (fst X) u) = length (settled_order (fst X) v)"
+        using inv_settled_order_len_eq[OF LV LU PP(1)] .
+      then show ?thesis using report_set_D(3)[OF D(10) less.prems un PP(2)] by blast
+    qed
+    have "edge_count u t < edge_count v t"
+    proof -
+      have "the (\<delta> v t) = the (\<delta> v u) \<oplus> the (\<delta> u t)" using on_tree_path_split[OF on_tree_path] by simp
+      then show ?thesis using SE(2) u_def by (simp add: edge_count_def edge_dist_pair_def dist_pair_add_def)
+    qed
+    then have "top_le_target_dp X u" using less.hyps[OF _ Au PP(2)] PP(3) t_def by simp
+    then show ?thesis using disj by simp
+  qed
+qed
+
+lemma report_dp_on_end:
+  assumes I: "inv_report_dp_on A m X" and Q: "queue (fst X) = []" and Av: "A v"
+  shows "unsettled (fst X) v \<noteq> {} \<Longrightarrow> stack (fst X) v \<noteq> [] \<and> hd (stack (fst X) v) = next_target (fst X) v
+      \<and> distance (fst X) v (next_target (fst X) v) = Some (the (\<delta> v (next_target (fst X) v)))
+      \<and> parent (fst X) v (next_target (fst X) v) = tree_parent v (next_target (fst X) v)"
+    "unsettled (fst X) v = {} \<Longrightarrow> stack (fst X) v = []"
+proof -
+  note D = inv_report_dp_on_D[OF I]
+  have v: "v < n" using report_set_D(1)[OF D(10) Av] .
+  show "unsettled (fst X) v \<noteq> {} \<Longrightarrow> stack (fst X) v \<noteq> [] \<and> hd (stack (fst X) v) = next_target (fst X) v
+      \<and> distance (fst X) v (next_target (fst X) v) = Some (the (\<delta> v (next_target (fst X) v)))
+      \<and> parent (fst X) v (next_target (fst X) v) = tree_parent v (next_target (fst X) v)"
+    using top_le_target_dp_hd[OF D(1)[OF v] report_dp_on_end_top_le_target[OF I Q Av]] by simp
+  show "unsettled (fst X) v = {} \<Longrightarrow> stack (fst X) v = []"
+  proof (rule ccontr)
+    assume un: "unsettled (fst X) v = {}" and ne: "stack (fst X) v \<noteq> []"
+    note RD = inv_row_dp_D[OF D(1)[OF v]]
+    define h where "h = hd (stack (fst X) v)"
+    have hin: "h \<in> set (stack (fst X) v)" using ne by (simp add: h_def)
+    have uh: "\<not> settled (fst X) v h" using RD(3) ne by (simp add: inv_stack_dp_def h_def Let_def)
+    have hL: "h \<notin> set (settled_order (fst X) v)" using uh inv_settled_order_settled[OF RD(1)] by simp
+    have "distance (fst X) v h \<noteq> None" using RD(3) hin uh by (auto simp: inv_stack_dp_def Let_def)
+    then have "reachable v h" using distance_dp_lower(1)[OF RD(1) RD(2) hL] by simp
+    then show False using un uh by (auto simp: unsettled'_def)
+  qed
+qed
+
+
+subsection \<open>Termination of Report\<close>
+
+text \<open>As for PR\&R (Lemma 9), with the predecessor in the key: a pair \<open>(u, (x,t))\<close> is
+  \<^emph>\<open>available\<close> while it may still trigger a scan of \<open>C[x,u]\<close>.\<close>
+definition available_dp :: "'w dp_state \<Rightarrow> nat \<Rightarrow> nat \<times> nat \<Rightarrow> bool" where
+  "available_dp X u xt \<longleftrightarrow> (let st = fst X; x = fst xt; t = snd xt; k = (the (\<delta> u x) \<oplus> edge_dist_pair x t, t, x);
+     k' = (stack_key st u t, t, stack_pred (snd X) u t) in
+     \<not> settled st u t \<and> reachable u x \<and>
+     (t \<notin> set (stack st u) \<or> k < k' \<or> (k' = k \<and> u \<in> set (queue st) \<and> stack st u \<noteq> [] \<and> hd (stack st u) = t)))"
+
+definition Phi_scan_dp :: "'w dp_state \<Rightarrow> nat" where
+  "Phi_scan_dp X = (\<Sum>u<n. \<Sum>e<m. if available_dp X u (es!e) then Suc (length (sources_via (fst X) (fst (es!e)) u)) else 0)"
+
+definition stack_sorted_dp :: "'w dp_state \<Rightarrow> nat \<Rightarrow> bool" where
+  "stack_sorted_dp X s \<longleftrightarrow> sorted_wrt (\<lambda>p q. (stack_key (fst X) s p, p, stack_pred (snd X) s p) < (stack_key (fst X) s q, q, stack_pred (snd X) s q))
+     (stack (fst X) s)"
+
+lemma inv_stack_dp_sorted: "inv_stack_dp X s \<Longrightarrow> stack_sorted_dp X s"
+  by (simp add: inv_stack_dp_def stack_sorted_dp_def Let_def)
+
+lemma available_offer_dp:
+  assumes H: "stack_sorted_dp X s" and A: "available_dp (offer_dp s t X) u xt"
+  shows "available_dp X u xt"
+proof (cases rule: offer_dp_cases[of s t X])
+  case nop then show ?thesis using A by simp
+next
+  case (push d)
+  obtain x t' where xt: "xt = (x,t')" by (cases xt)
+  let ?st = "fst X" and ?a = "snd X"
+  show ?thesis
+  proof (cases "u = s")
+    case False
+    then show ?thesis using A push(4) by (auto simp: available_dp_def xt Let_def split: if_splits)
+  next
+    case [simp]: True
+    show ?thesis
+    proof (cases "t' = t")
+      case [simp]: True
+      have key_le: "(the (\<delta> s x) \<oplus> edge_dist_pair x t, t, x) \<le> (d, t, parent ?st s t)" and base: "\<not> settled ?st s t" "reachable s x"
+        using A push(4) by (auto simp: available_dp_def xt Let_def)
+      show ?thesis
+      proof (cases "t \<in> set (stack ?st s)")
+        case False then show ?thesis using base by (simp add: available_dp_def xt Let_def)
+      next
+        case tin: True
+        obtain h hs where hh: "stack ?st s = h # hs" using tin by (cases "stack ?st s") auto
+        have "(d, t, parent ?st s t) < (stack_key ?st s h, h, stack_pred ?a s h)"
+          using push(3) hh by (simp add: top_key_dp_def)
+        also have "(stack_key ?st s h, h, stack_pred ?a s h) \<le> (stack_key ?st s t, t, stack_pred ?a s t)"
+          using H tin hh by (auto simp: stack_sorted_dp_def le_less)
+        finally have lt: "(d, t, parent ?st s t) < (stack_key ?st s t, t, stack_pred ?a s t)" .
+        have "(the (\<delta> s x) \<oplus> edge_dist_pair x t, t, x) < (stack_key ?st s t, t, stack_pred ?a s t)"
+          using le_less_trans[OF key_le lt] .
+        then show ?thesis using base by (auto simp: available_dp_def xt Let_def)
+      qed
+    next
+      case False
+      then show ?thesis using A push(4) by (auto simp: available_dp_def xt Let_def)
+    qed
+  qed
+qed
+
+lemma Phi_scan_dp_mono:
+  assumes "\<And>u xt. u < n \<Longrightarrow> available_dp X' u xt \<Longrightarrow> available_dp X u xt" "sources_via (fst X') = sources_via (fst X)"
+  shows "Phi_scan_dp X' \<le> Phi_scan_dp X"
+  unfolding Phi_scan_dp_def using assms by (intro sum_mono) auto
+
+lemma Phi_scan_dp_try:
+  assumes H: "stack_sorted_dp X s"
+  shows "Phi_scan_dp (try_dp s x t e X) \<le> Phi_scan_dp X"
+proof -
+  consider (skip) "try_dp s x t e X = X" | (go) Y where "try_dp s x t e X = offer_dp s t Y" "fst Y = fst X \<or> fst Y = relax s x t (fst X)"
+    "stack_pred (snd Y) = stack_pred (snd X)"
+    by (rule try_dp_cases)
+  then show ?thesis
+  proof cases
+    case skip then show ?thesis by simp
+  next
+    case (go Y)
+    have eqs: "stack (fst Y) = stack (fst X)" "stack_key (fst Y) = stack_key (fst X)" "settled (fst Y) = settled (fst X)"
+      "queue (fst Y) = queue (fst X)" "sources_via (fst Y) = sources_via (fst X)" using go(2) by (auto simp: relax_frame)
+    have avY: "available_dp Y u xt = available_dp X u xt" for u xt
+      unfolding available_dp_def Let_def eqs go(3) ..
+    have HY: "stack_sorted_dp Y s" using H unfolding stack_sorted_dp_def eqs go(3) .
+    have "available_dp (offer_dp s t Y) u xt \<Longrightarrow> available_dp X u xt" for u xt
+      using available_offer_dp[OF HY] avY by blast
+    moreover have "sources_via (fst (offer_dp s t Y)) = sources_via (fst X)" using offer_dp_frame(6)[where X=Y] eqs(5) by simp
+    ultimately show ?thesis unfolding go(1) by (intro Phi_scan_dp_mono) auto
+  qed
+qed
+
+lemma fold_try_dp_Phi:
+  assumes "\<And>v. v < n \<Longrightarrow> inv_row_dp X v" "inv_cache X" "inv_queue_dp X" "(x, t) \<in> set es" "set ss \<subseteq> {..<n}"
+  shows "Phi_scan_dp (fold (\<lambda>s. try_dp s x t None) ss X) \<le> Phi_scan_dp X"
+  using assms
+proof (induction ss arbitrary: X)
+  case Nil then show ?case by simp
+next
+  case (Cons a ss)
+  have an: "a < n" using Cons.prems(5) by simp
+  note TI = try_dp_inv[OF Cons.prems(1-3) an Cons.prems(4), of None]
+  have I': "\<And>w. w < n \<Longrightarrow> inv_row_dp (try_dp a x t None X) w" "inv_cache (try_dp a x t None X)" "inv_queue_dp (try_dp a x t None X)"
+    using TI by (simp_all add: try_edge_ok_def)
+  have "Phi_scan_dp (try_dp a x t None X) \<le> Phi_scan_dp X"
+    by (rule Phi_scan_dp_try) (use inv_stack_dp_sorted inv_row_dp_D(3) Cons.prems(1) an in blast)
+  then show ?case using Cons.IH[OF I' Cons.prems(4)] Cons.prems(5) by simp
+qed
+
+lemma additional_report_step_dp_on_Phi:
+  assumes I: "inv_report_dp_on A m X" and Q: "queue (fst X) \<noteq> []"
+  shows "Phi_scan_dp (additional_report_step_dp_on A X) < Phi_scan_dp X"
+proof -
+  obtain st a where X: "X = (st, a)" by (cases X)
+  define u where "u = hd (queue st)"
+  define st1 where "st1 = st\<lparr>queue := tl (queue st)\<rparr>"
+  define t where "t = hd (stack st u)"
+  define x where "x = parent st u t"
+  define ss where "ss = filter A (sources_via st x u)"
+  have res: "additional_report_step_dp_on A X = fold (\<lambda>s. try_dp s x t None) ss (st1, a)"
+    by (simp add: additional_report_step_dp_on_def X Let_def u_def st1_def t_def x_def ss_def)
+  note D = inv_report_dp_on_D[OF I]
+  have IQ: "distinct (queue st)" "\<And>w. w \<in> set (queue st) \<Longrightarrow> w < n \<and> stack st w \<noteq> []
+     \<and> distance st w (hd (stack st w)) = Some (stack_key st w (hd (stack st w)))
+     \<and> parent st w (hd (stack st w)) = stack_pred a w (hd (stack st w))"
+    using D(9) by (auto simp: inv_queue_dp_def X)
+  have Qd: "queue st = u # tl (queue st)" using Q by (simp add: u_def X)
+  have uQ: "u \<in> set (queue st)" using Qd by (metis list.set_intros(1))
+  have un: "u < n" "stack st u \<noteq> []" "distance st u t = Some (stack_key st u t)" "parent st u t = stack_pred a u t"
+    using IQ(2)[OF uQ] by (auto simp: t_def)
+  note RUD = inv_row_dp_D[OF D(1)[OF un(1)], unfolded X fst_conv snd_conv]
+  have ns: "\<not> settled st u t" using RUD(3) un(2) by (simp add: inv_stack_dp_def t_def)
+  have tL: "t \<notin> set (settled_order st u)" using ns inv_settled_order_settled[OF RUD(1)] by simp
+  have DT: "x \<in> set (settled_order st u)" "(x, t) \<in> set es" "distance st u t = Some (the (\<delta> u x) \<oplus> edge_dist_pair x t)"
+    using RUD(2) tL un(3) by (auto simp: inv_distance_dp_def x_def)
+  have rx: "reachable u x" using DT(1) RUD(1) by (auto simp: inv_settled_order_def)
+  have kk: "stack_key st u t = the (\<delta> u x) \<oplus> edge_dist_pair x t" using un(3) DT(3) by simp
+  have kp: "stack_pred a u t = x" using un(4) x_def by simp
+  obtain e0 where e0: "e0 < m" "es!e0 = (x,t)" using DT(2) by (auto simp: in_set_conv_nth)
+  have av: "available_dp X u (es!e0)" using e0 ns rx kk kp uQ un(2)
+    by (simp add: available_dp_def X t_def Let_def)
+  have nav: "\<not> available_dp (st1, a) u (es!e0)"
+  proof -
+    have "u \<notin> set (tl (queue st))" using IQ(1) Qd by (metis distinct.simps(2))
+    moreover have "t \<in> set (stack st u)" using un(2) by (simp add: t_def)
+    ultimately show ?thesis using e0 kk kp by (auto simp: available_dp_def st1_def Let_def)
+  qed
+  have av1: "available_dp (st1, a) u' xt \<Longrightarrow> available_dp X u' xt" for u' xt
+    using Qd by (auto simp: available_dp_def Let_def st1_def X dest: list.set_sel(2)) (metis list.set_intros(2))
+  have "Phi_scan_dp (st1, a) + Suc (length (sources_via st x u)) \<le> Phi_scan_dp X"
+    unfolding Phi_scan_dp_def
+  proof (rule sum_lessThan_point[OF un(1)])
+    fix j assume "j < n" "j \<noteq> u"
+    show "(\<Sum>e<m. if available_dp (st1, a) j (es!e) then Suc (length (sources_via (fst (st1, a)) (fst (es!e)) j)) else 0)
+       \<le> (\<Sum>e<m. if available_dp X j (es!e) then Suc (length (sources_via (fst X) (fst (es!e)) j)) else 0)"
+      using av1 by (intro sum_mono) (auto simp: st1_def X)
+  next
+    show "(\<Sum>e<m. if available_dp (st1, a) u (es!e) then Suc (length (sources_via (fst (st1, a)) (fst (es!e)) u)) else 0)
+        + Suc (length (sources_via st x u))
+       \<le> (\<Sum>e<m. if available_dp X u (es!e) then Suc (length (sources_via (fst X) (fst (es!e)) u)) else 0)"
+      by (rule sum_lessThan_point[OF e0(1)]) (use av1 av nav e0 in \<open>auto simp: st1_def X\<close>)
+  qed
+  moreover have X1: "\<And>v. v < n \<Longrightarrow> inv_row_dp (st1, a) v" "inv_cache (st1, a)" "inv_queue_dp (st1, a)"
+  proof -
+    fix v assume v: "v < n"
+    have "inv_row_dp (st1, a) v \<longleftrightarrow> inv_row_dp (st, a) v"
+      unfolding inv_row_dp_def inv_settled_order_def inv_distance_dp_def inv_stack_dp_def Let_def by (simp add: st1_def)
+    then show "inv_row_dp (st1, a) v" using D(1)[OF v] by (simp add: X)
+  next
+    show "inv_cache (st1, a)" using D(8) unfolding inv_cache_def Let_def by (simp add: st1_def X)
+    have tlsub: "set (tl (queue st)) \<subseteq> set (queue st)" by (cases "queue st") auto
+    show "inv_queue_dp (st1, a)" using IQ tlsub by (auto simp: inv_queue_dp_def st1_def distinct_tl)
+  qed
+  moreover have "set ss \<subseteq> {..<n}" using D(5) by (auto simp: inv_sources_via_def X ss_def)
+  ultimately show ?thesis unfolding res using fold_try_dp_Phi[OF X1 DT(2)] by fastforce
+qed
+
+lemma report_dp_on_correct:
+  assumes I: "inv_report_dp_on A 0 X"
+  shows "inv_report_dp_on A m (report_dp_on A X)" "queue (fst (report_dp_on A X)) = []"
+proof -
+  have "inv_report_dp_on A m (report_dp_on A X) \<and> queue (fst (report_dp_on A X)) = []"
+    unfolding report_dp_on_def
+  proof (rule while_rule[where P = "inv_report_dp_on A m" and r = "measure Phi_scan_dp"])
+    show "inv_report_dp_on A m (fold (initial_report_dp_on A) [0..<m] X)" by (rule fold_initial_report_dp_on_inv[OF I])
+  next
+    fix Y assume "inv_report_dp_on A m Y" "queue (fst Y) \<noteq> []"
+    then show "inv_report_dp_on A m (additional_report_step_dp_on A Y)" "(additional_report_step_dp_on A Y, Y) \<in> measure Phi_scan_dp"
+      using additional_report_step_dp_on_inv additional_report_step_dp_on_Phi by auto
+  qed auto
+  then show "inv_report_dp_on A m (report_dp_on A X)" "queue (fst (report_dp_on A X)) = []" by auto
+qed
+
+lemma report_dp_on_frame:
+  assumes I: "inv_report_dp_on A 0 X"
+  shows "settled_order (fst (report_dp_on A X)) = settled_order (fst X)" "settled (fst (report_dp_on A X)) = settled (fst X)"
+    "\<And>v. \<not> A v \<Longrightarrow> stack (fst (report_dp_on A X)) v = stack (fst X) v \<and> stack_key (fst (report_dp_on A X)) v = stack_key (fst X) v
+       \<and> stack_pred (snd (report_dp_on A X)) v = stack_pred (snd X) v
+       \<and> distance (fst (report_dp_on A X)) v = distance (fst X) v \<and> parent (fst (report_dp_on A X)) v = parent (fst X) v
+       \<and> first_hop (fst (report_dp_on A X)) v = first_hop (fst X) v"
+proof -
+  define P where "P Y \<longleftrightarrow> settled_order (fst Y) = settled_order (fst X) \<and> settled (fst Y) = settled (fst X)
+     \<and> (\<forall>v. \<not> A v \<longrightarrow> stack (fst Y) v = stack (fst X) v \<and> stack_key (fst Y) v = stack_key (fst X) v
+       \<and> stack_pred (snd Y) v = stack_pred (snd X) v
+       \<and> distance (fst Y) v = distance (fst X) v \<and> parent (fst Y) v = parent (fst X) v \<and> first_hop (fst Y) v = first_hop (fst X) v)"
+    for Y :: "'w dp_state"
+  have offer_fr: "P (offer_dp s t Y)" if "P Y" "A s" for s t Y
+  proof -
+    have "\<not> A v \<Longrightarrow> v \<noteq> s" for v using that(2) by auto
+    then show ?thesis using that(1) offer_dp_frame[where X=Y and s=s and t=t]
+      by (cases rule: offer_dp_cases[of s t Y]) (auto simp: P_def)
+  qed
+  have try_fr: "P (try_dp s x t e Y)" if "P Y" "A s" for s x t e Y
+  proof -
+    consider (skip) "try_dp s x t e Y = Y" | (go) Z where "try_dp s x t e Y = offer_dp s t Z" "fst Z = fst Y \<or> fst Z = relax s x t (fst Y)"
+      "stack_pred (snd Z) = stack_pred (snd Y)"
+      by (rule try_dp_cases)
+    then show ?thesis
+    proof cases
+      case skip then show ?thesis using that by simp
+    next
+      case (go Z)
+      have "P Z"
+      proof -
+        have "\<not> A v \<Longrightarrow> v \<noteq> s" for v using that(2) by auto
+        then show ?thesis using that(1) go(2,3) relax_dp_other[of _ t _ s x "fst Y"] by (auto simp: P_def relax_frame)
+      qed
+      then show ?thesis unfolding go(1) using offer_fr that(2) by blast
+    qed
+  qed
+  have fold_fr: "P (fold (\<lambda>s. try_dp s x t e) ss Y)" if "P Y" "\<forall>s\<in>set ss. A s" for x t e ss Y
+    using that
+  proof (induction ss arbitrary: Y)
+    case Nil then show ?case by simp
+  next
+    case (Cons a ss) then show ?case using try_fr[of Y a x t e] by simp
+  qed
+  have ir_fr: "P (initial_report_dp_on A j Y)" if "P Y" for j Y
+  proof (cases "A (fst (es!j))")
+    case False then show ?thesis using that by (cases Y) (simp add: initial_report_dp_on_def)
+  next
+    case True
+    obtain st a where Y: "Y = (st, a)" by (cases Y)
+    have p: "P (st\<lparr>edge_pointer := f\<rparr>, a)" for f using that by (simp add: P_def Y)
+    show ?thesis using True p try_fr
+      by (simp add: initial_report_dp_on_def Y Let_def deliver_dp_def)
+  qed
+  have fi_fr: "P (fold (initial_report_dp_on A) js Y)" if "P Y" for js Y
+    using that
+  proof (induction js arbitrary: Y)
+    case Nil then show ?case by simp
+  next
+    case (Cons a js) then show ?case using ir_fr[of Y a] by simp
+  qed
+  have ar_fr: "P (additional_report_step_dp_on A Y)" if "P Y" for Y
+  proof -
+    obtain st a where Y: "Y = (st, a)" by (cases Y)
+    have "P (st\<lparr>queue := q\<rparr>, a)" for q using that by (simp add: P_def Y)
+    then show ?thesis by (simp add: additional_report_step_dp_on_def Y Let_def fold_fr)
+  qed
+  have "P (report_dp_on A X) \<and> inv_report_dp_on A m (report_dp_on A X)" unfolding report_dp_on_def
+  proof (rule while_rule[where P = "\<lambda>Y. P Y \<and> inv_report_dp_on A m Y" and r = "measure Phi_scan_dp"])
+    show "P (fold (initial_report_dp_on A) [0..<m] X) \<and> inv_report_dp_on A m (fold (initial_report_dp_on A) [0..<m] X)"
+      using fold_initial_report_dp_on_inv[OF I] fi_fr[of X] by (simp add: P_def)
+  next
+    fix Y assume "P Y \<and> inv_report_dp_on A m Y" "queue (fst Y) \<noteq> []"
+    then show "P (additional_report_step_dp_on A Y) \<and> inv_report_dp_on A m (additional_report_step_dp_on A Y)"
+      "(additional_report_step_dp_on A Y, Y) \<in> measure Phi_scan_dp"
+      using additional_report_step_dp_on_inv additional_report_step_dp_on_Phi ar_fr by auto
+  qed auto
+  then show "settled_order (fst (report_dp_on A X)) = settled_order (fst X)" "settled (fst (report_dp_on A X)) = settled (fst X)"
+    "\<And>v. \<not> A v \<Longrightarrow> stack (fst (report_dp_on A X)) v = stack (fst X) v \<and> stack_key (fst (report_dp_on A X)) v = stack_key (fst X) v
+       \<and> stack_pred (snd (report_dp_on A X)) v = stack_pred (snd X) v
+       \<and> distance (fst (report_dp_on A X)) v = distance (fst X) v \<and> parent (fst (report_dp_on A X)) v = parent (fst X) v
+       \<and> first_hop (fst (report_dp_on A X)) v = first_hop (fst X) v"
+    by (auto simp: P_def)
+qed
+
+subsection \<open>Settling without relaxations\<close>
+
+text \<open>Appending the target to the settled order keeps it a prefix of the order of
+  distances, whatever happens to the other fields.\<close>
+lemma settled_order_append_target:
+  assumes L: "inv_settled_order (length (settled_order st v)) st v" and ne: "unsettled st v \<noteq> {}" and t: "t = next_target st v"
+    and SO: "settled_order st' v = settled_order st v @ [t]" and SE: "settled st' v = (settled st v)(t := True)"
+  shows "inv_settled_order (length (settled_order st' v)) st' v"
+proof -
+  have Lv: "distinct (settled_order st v)" "sorted_wrt (\<lambda>a b. \<kappa> v a < \<kappa> v b) (settled_order st v)"
+    "set (settled_order st v) \<subseteq> reachable_set v"
+    "\<forall>y\<in>set (settled_order st v). \<forall>z. reachable v z \<and> \<kappa> v z < \<kappa> v y \<longrightarrow> z \<in> set (settled_order st v)"
+    "\<forall>z. settled st v z \<longleftrightarrow> z \<in> set (settled_order st v)"
+    using L by (auto simp: inv_settled_order_def)
+  have tu: "t \<in> unsettled st v" using next_target_props(1)[OF ne] t by simp
+  have tL: "reachable v t" "t \<notin> set (settled_order st v)" using tu inv_settled_order_unsettled[OF L] by auto
+  have lt: "\<kappa> v a < \<kappa> v t" if "a \<in> set (settled_order st v)" for a
+  proof -
+    have "a \<noteq> t" using that tL(2) by auto
+    then have "\<kappa> v a \<noteq> \<kappa> v t" by (auto dest: kappa_inj)
+    moreover have "\<not> \<kappa> v t < \<kappa> v a" using Lv(4) that tL by blast
+    ultimately show ?thesis by auto
+  qed
+  have "card (set (settled_order st v)) < card (reachable_set v)"
+  proof -
+    have "set (settled_order st v) \<subset> reachable_set v" using Lv(3) tL by auto
+    then show ?thesis by (simp add: psubset_card_mono)
+  qed
+  then have lenR: "length (settled_order st v) < card (reachable_set v)" using inv_settled_order_card[OF L] by simp
+  have dc: "z \<in> set (settled_order st v @ [t])" if "y \<in> set (settled_order st v @ [t])" "reachable v z" "\<kappa> v z < \<kappa> v y" for y z
+  proof (cases "y = t")
+    case True
+    then have "z \<notin> unsettled st v" using next_target_props(2)[OF ne, of z] that t by (auto simp: not_le[symmetric])
+    then show ?thesis using that(2) inv_settled_order_unsettled[OF L] by auto
+  next
+    case False then show ?thesis using that Lv(4) by auto
+  qed
+  show ?thesis unfolding inv_settled_order_def SO SE
+    using Lv tL lt lenR dc by (auto simp: sorted_wrt_append)
+qed
+
+lemma settle_dp_simps:
+  "settled_order (settle_dp v x st) = (settled_order st)(v := settled_order st v @ [x])"
+  "settled (settle_dp v x st) = update2 (settled st) v x True"
+  "sources_via (settle_dp v x st) = (if v \<noteq> x then update2 (sources_via st) x (first_hop st v x) (v # sources_via st x (first_hop st v x)) else sources_via st)"
+  "stack (settle_dp v x st) = (stack st)(v := dropWhile (update2 (settled st) v x True v) (stack st v))"
+  "stack_key (settle_dp v x st) = stack_key st" "queue (settle_dp v x st) = queue st" "edge_pointer (settle_dp v x st) = edge_pointer st"
+  "distance (settle_dp v x st) = distance st" "parent (settle_dp v x st) = parent st" "first_hop (settle_dp v x st) = first_hop st"
+  by (simp_all add: settle_dp_def pop_settled_def settle_mark_def)
+
+text \<open>Settling the target of \<open>s\<close>, whose entry is exact, keeps all invariants.\<close>
+lemma settle_dp_rows:
+  assumes R: "\<And>v. v < n \<Longrightarrow> inv_row_dp (st, a) v" and C: "inv_cache (st, a)" and SV: "inv_sources_via st"
+    and P: "inv_edge_pointer st" and O: "inv_outside st"
+    and s: "s < n" and ne: "unsettled st s \<noteq> {}" and t: "t = next_target st s"
+    and Dt: "distance st s t = Some (the (\<delta> s t))" and Pt: "parent st s t = tree_parent s t"
+  shows "\<And>v. v < n \<Longrightarrow> inv_row_dp (settle_dp s t st, a) v" "inv_cache (settle_dp s t st, a)"
+    "inv_sources_via (settle_dp s t st)" "inv_edge_pointer (settle_dp s t st)" "inv_outside (settle_dp s t st)"
+    "settled_order (settle_dp s t st) = (settled_order st)(s := settled_order st s @ [t])"
+    "settled (settle_dp s t st) = update2 (settled st) s t True"
+proof -
+  note RS = inv_row_dp_D[OF R[OF s], unfolded fst_conv snd_conv]
+  have tu: "t \<in> unsettled st s" using next_target_props(1)[OF ne] t by simp
+  have tL: "t \<notin> set (settled_order st s)" "reachable s t" using tu inv_settled_order_unsettled[OF RS(1)] by auto
+  have ts: "t \<noteq> s" using tL RS(5) by auto
+  have St: "first_hop st s t = tree_first_hop s t"
+  proof -
+    have "first_hop st s t = (if parent st s t = s then t else tree_first_hop s (parent st s t))"
+      using RS(2) tL(1) Dt by (auto simp: inv_distance_dp_def)
+    then show ?thesis using tree_first_hop_unfold[OF tL(2) ts] Pt by simp
+  qed
+  let ?st' = "settle_dp s t st"
+  show SO: "settled_order ?st' = (settled_order st)(s := settled_order st s @ [t])" "settled ?st' = update2 (settled st) s t True"
+    by (simp_all add: settle_dp_simps)
+  have Dtt: "distance st s t = \<delta> s t" using Dt tL(2) reachable_delta by fastforce
+  have row_s: "inv_row_dp (?st', a) s"
+  proof -
+    have L': "inv_settled_order (length (settled_order ?st' s)) ?st' s"
+      by (rule settled_order_append_target[OF RS(1) ne t]) (simp_all add: SO fun_eq_iff)
+    have D1: "\<forall>z\<in>set (settled_order ?st' s). distance st s z = \<delta> s z \<and> (z \<noteq> s \<longrightarrow> parent st s z = tree_parent s z \<and> first_hop st s z = tree_first_hop s z)"
+    proof
+      fix z assume "z \<in> set (settled_order ?st' s)"
+      then have "z \<in> set (settled_order st s) \<or> z = t" by (auto simp: SO)
+      then show "distance st s z = \<delta> s z \<and> (z \<noteq> s \<longrightarrow> parent st s z = tree_parent s z \<and> first_hop st s z = tree_first_hop s z)"
+        using RS(2) Dtt Pt St by (auto simp: inv_distance_dp_def)
+    qed
+    have D2: "\<forall>z. z \<notin> set (settled_order ?st' s) \<longrightarrow> distance st s z \<noteq> None \<longrightarrow>
+         parent st s z \<in> set (settled_order ?st' s) \<and> (parent st s z, z) \<in> set es
+         \<and> distance st s z = Some (the (\<delta> s (parent st s z)) \<oplus> edge_dist_pair (parent st s z) z)
+         \<and> first_hop st s z = (if parent st s z = s then z else tree_first_hop s (parent st s z))"
+    proof (intro allI impI)
+      fix z assume z: "z \<notin> set (settled_order ?st' s)" and D: "distance st s z \<noteq> None"
+      then have zL: "z \<notin> set (settled_order st s)" by (simp add: SO)
+      then show "parent st s z \<in> set (settled_order ?st' s) \<and> (parent st s z, z) \<in> set es
+         \<and> distance st s z = Some (the (\<delta> s (parent st s z)) \<oplus> edge_dist_pair (parent st s z) z)
+         \<and> first_hop st s z = (if parent st s z = s then z else tree_first_hop s (parent st s z))"
+        using RS(2) D by (auto simp: inv_distance_dp_def SO)
+    qed
+    have D': "inv_distance_dp ?st' s"
+      unfolding inv_distance_dp_def settle_dp_simps(8-10) using D1 D2 by blast
+    have H': "inv_stack_dp (?st', a) s"
+    proof -
+      let ?P = "update2 (settled st) s t True s"
+      have Hv: "distinct (stack st s)" "sorted_wrt (\<lambda>p q. (stack_key st s p, p, stack_pred a s p) < (stack_key st s q, q, stack_pred a s q)) (stack st s)"
+        "\<forall>z\<in>set (stack st s). z < n \<and> (\<not> settled st s z \<longrightarrow> distance st s z \<noteq> None
+           \<and> (the (distance st s z), parent st s z) \<le> (stack_key st s z, stack_pred a s z))"
+        using RS(3) by (auto simp: inv_stack_dp_def)
+      have Hs: "stack ?st' s = dropWhile ?P (stack st s)" by (simp add: settle_dp_simps)
+      have dw: "dropWhile ?P (stack st s) = drop (length (takeWhile ?P (stack st s))) (stack st s)"
+        by (metis append_eq_conv_conj takeWhile_dropWhile_id)
+      have sub: "set (stack ?st' s) \<subseteq> set (stack st s)" using Hs set_dropWhileD by fastforce
+      have nsub: "\<not> settled ?st' s z \<Longrightarrow> \<not> settled st s z" for z by (simp add: SO split: if_splits)
+      show ?thesis unfolding inv_stack_dp_def Let_def fst_conv snd_conv
+      proof (intro conjI ballI impI)
+        show "distinct (stack ?st' s)" using Hv(1) Hs dw by (simp add: distinct_drop)
+        show "sorted_wrt (\<lambda>p q. (stack_key ?st' s p, p, stack_pred a s p) < (stack_key ?st' s q, q, stack_pred a s q)) (stack ?st' s)"
+          using Hv(2) Hs dw by (simp add: settle_dp_simps sorted_wrt_drop)
+      next
+        fix z assume zin: "z \<in> set (stack ?st' s)"
+        then show "z < n" using Hv(3) sub by blast
+        assume "\<not> settled ?st' s z"
+        then have "\<not> settled st s z" by (rule nsub)
+        then show "distance ?st' s z \<noteq> None" "(the (distance ?st' s z), parent ?st' s z) \<le> (stack_key ?st' s z, stack_pred a s z)"
+          using Hv(3) sub zin by (auto simp: settle_dp_simps)
+      next
+        assume "stack ?st' s \<noteq> []"
+        then show "\<not> settled ?st' s (hd (stack ?st' s))"
+          using Hs hd_dropWhile[of ?P "stack st s"] by (simp add: SO)
+      qed
+    qed
+    show ?thesis unfolding inv_row_dp_def using L' D' H' RS(5) SO(1) by simp
+  qed
+  have row_other: "inv_row_dp (?st', a) v" if v: "v < n" "v \<noteq> s" for v
+  proof -
+    have "inv_row_dp (?st', a) v \<longleftrightarrow> inv_row_dp (st, a) v"
+      unfolding inv_row_dp_def inv_settled_order_def inv_distance_dp_def inv_stack_dp_def Let_def fst_conv snd_conv
+      using v(2) by (simp add: settle_dp_simps)
+    then show ?thesis using R[OF v(1)] by simp
+  qed
+  show "\<And>v. v < n \<Longrightarrow> inv_row_dp (?st', a) v" using row_s row_other by blast
+  show "inv_cache (?st', a)"
+    unfolding inv_cache_def Let_def fst_conv snd_conv
+  proof (intro allI impI)
+    fix e y z assume e: "e < m" and c: "cache a e = Some (y, z)"
+    have old: "y \<in> set (settled_order st (fst (es!e))) \<and> (y, z) \<in> set es
+       \<and> (\<not> settled st (fst (es!e)) z \<longrightarrow> distance st (fst (es!e)) z \<noteq> None
+            \<and> (the (distance st (fst (es!e)) z), parent st (fst (es!e)) z) \<le> (the (\<delta> (fst (es!e)) y) \<oplus> edge_dist_pair y z, y))"
+      using C e c by (auto simp: inv_cache_def Let_def)
+    show "y \<in> set (settled_order ?st' (fst (es!e))) \<and> (y, z) \<in> set es
+       \<and> (\<not> settled ?st' (fst (es!e)) z \<longrightarrow> distance ?st' (fst (es!e)) z \<noteq> None
+            \<and> (the (distance ?st' (fst (es!e)) z), parent ?st' (fst (es!e)) z) \<le> (the (\<delta> (fst (es!e)) y) \<oplus> edge_dist_pair y z, y))"
+      using old by (auto simp: SO settle_dp_simps split: if_splits)
+  qed
+  show "inv_sources_via ?st'"
+  proof -
+    have Csim: "sources_via ?st' = update2 (sources_via st) t (tree_first_hop s t) (s # sources_via st t (tree_first_hop s t))"
+      using ts St by (simp add: settle_dp_simps)
+    have snotin: "s \<notin> set (sources_via st t (tree_first_hop s t))" using SV tL(1) by (auto simp: inv_sources_via_def)
+    show ?thesis unfolding inv_sources_via_def Csim SO(1)
+    proof (intro allI)
+      fix x u
+      show "distinct (update2 (sources_via st) t (tree_first_hop s t) (s # sources_via st t (tree_first_hop s t)) x u) \<and>
+           set (update2 (sources_via st) t (tree_first_hop s t) (s # sources_via st t (tree_first_hop s t)) x u) =
+           {v. v < n \<and> v \<noteq> x \<and> x \<in> set (((settled_order st)(s := settled_order st s @ [t])) v) \<and> tree_first_hop v x = u}"
+      proof (cases "x = t \<and> u = tree_first_hop s t")
+        case True
+        then show ?thesis using SV snotin s ts by (auto simp: inv_sources_via_def)
+      next
+        case False
+        then show ?thesis using SV by (auto simp: inv_sources_via_def)
+      qed
+    qed
+  qed
+  show "inv_edge_pointer ?st'" using P unfolding inv_edge_pointer_def SO settle_dp_simps by (auto simp: nth_append)
+  show "inv_outside ?st'" using O s unfolding inv_outside_def SO settle_dp_simps by auto
+qed
+
+subsection \<open>The whole algorithm\<close>
+
+definition initial_aux :: dp_aux where
+  "initial_aux = \<lparr>stack_pred = (\<lambda>_ _. 0), cache = (\<lambda>_. None)\<rparr>"
+
+definition init_source_dp :: "nat \<Rightarrow> 'w prr_state \<Rightarrow> 'w prr_state" where
+  "init_source_dp s st = settle_dp s s (st\<lparr>distance := update2 (distance st) s s (Some (0,0))\<rparr>)"
+
+text \<open>Run: every source settles the top of its stack.\<close>
+definition run_source_dp :: "nat \<Rightarrow> 'w dp_state \<Rightarrow> 'w dp_state" where
+  "run_source_dp s X = (if stack (fst X) s \<noteq> [] then (settle_dp s (hd (stack (fst X) s)) (fst X), snd X) else X)"
+
+definition round_dp :: "'w dp_state \<Rightarrow> 'w dp_state" where
+  "round_dp X = fold run_source_dp [0..<n] (report_dp_on (\<lambda>v. v < n) X)"
+
+text \<open>Initialization, then \<open>n - 1\<close> rounds of Report and Run, as in PR\&R.\<close>
+definition prr_double_pruned_run :: "'w dp_state" where
+  "prr_double_pruned_run = (round_dp ^^ (n - 1)) (fold init_source_dp [0..<n] initial_state, initial_aux)"
+
+definition prr_double_pruned :: "'w prr_state" where
+  "prr_double_pruned = fst prr_double_pruned_run"
+
+definition inv_round_dp :: "nat \<Rightarrow> 'w dp_state \<Rightarrow> bool" where
+  "inv_round_dp k X \<longleftrightarrow> inv_rows_dp X \<and> (\<forall>v<n. unsettled (fst X) v \<noteq> {} \<longrightarrow> length (settled_order (fst X) v) = k)"
+
+lemma report_set_round_dp: "inv_round_dp k X \<Longrightarrow> report_set (\<lambda>v. v < n) (fst X)"
+  by (auto simp: report_set_def inv_round_dp_def)
+
+lemma round_dp_correct:
+  assumes I: "inv_round_dp k X"
+  shows "inv_round_dp (Suc k) (round_dp X)"
+proof -
+  have I0: "inv_report_dp_on (\<lambda>v. v < n) 0 X"
+    using inv_rows_report_dp_on[of X] I report_set_round_dp[OF I] by (simp add: inv_round_dp_def)
+  define Y where "Y = report_dp_on (\<lambda>v. v < n) X"
+  note RC = report_dp_on_correct[OF I0, folded Y_def]
+  note RF = report_dp_on_frame[OF I0, folded Y_def]
+  note END = report_dp_on_end[OF RC(1) RC(2)]
+  note D = inv_report_dp_on_D[OF RC(1)]
+  define J where "J i Z \<longleftrightarrow> (\<forall>v<n. inv_row_dp Z v) \<and> inv_cache Z \<and> inv_sources_via (fst Z) \<and> inv_edge_pointer (fst Z)
+     \<and> inv_outside (fst Z) \<and> queue (fst Z) = []
+     \<and> (\<forall>v<n. i \<le> v \<longrightarrow> settled_order (fst Z) v = settled_order (fst Y) v \<and> settled (fst Z) v = settled (fst Y) v
+          \<and> stack (fst Z) v = stack (fst Y) v \<and> distance (fst Z) v = distance (fst Y) v \<and> parent (fst Z) v = parent (fst Y) v)
+     \<and> (\<forall>v<i. if unsettled (fst Y) v \<noteq> {} then settled_order (fst Z) v = settled_order (fst Y) v @ [next_target (fst Y) v]
+          else settled_order (fst Z) v = settled_order (fst Y) v \<and> settled (fst Z) v = settled (fst Y) v)" for i Z
+  have step: "J (Suc i) (run_source_dp i Z)" if JZ: "J i Z" and i: "i < n" for i Z
+  proof -
+    obtain st a where Z: "Z = (st, a)" by (cases Z)
+    have J1: "\<And>v. v < n \<Longrightarrow> inv_row_dp (st, a) v" "inv_cache (st, a)" "inv_sources_via st" "inv_edge_pointer st" "inv_outside st" "queue st = []"
+      "settled_order st i = settled_order (fst Y) i" "settled st i = settled (fst Y) i" "stack st i = stack (fst Y) i"
+      "distance st i = distance (fst Y) i" "parent st i = parent (fst Y) i"
+      using JZ i by (auto simp: J_def Z)
+    have ut: "unsettled st i = unsettled (fst Y) i" "next_target st i = next_target (fst Y) i"
+      using J1(8) by (simp_all add: unsettled'_def next_target'_def)
+    show ?thesis
+    proof (cases "unsettled (fst Y) i = {}")
+      case True
+      have "stack st i = []" using END(2)[OF i] True J1(9) by simp
+      then have res: "run_source_dp i Z = Z" by (simp add: run_source_dp_def Z)
+      have A: "\<forall>v<n. Suc i \<le> v \<longrightarrow> settled_order (fst Z) v = settled_order (fst Y) v \<and> settled (fst Z) v = settled (fst Y) v
+          \<and> stack (fst Z) v = stack (fst Y) v \<and> distance (fst Z) v = distance (fst Y) v \<and> parent (fst Z) v = parent (fst Y) v"
+        using JZ unfolding J_def by (meson Suc_leD)
+      have B: "\<forall>v<Suc i. if unsettled (fst Y) v \<noteq> {} then settled_order (fst Z) v = settled_order (fst Y) v @ [next_target (fst Y) v]
+          else settled_order (fst Z) v = settled_order (fst Y) v \<and> settled (fst Z) v = settled (fst Y) v"
+      proof (intro allI impI)
+        fix v assume "v < Suc i"
+        then consider "v < i" | "v = i" by linarith
+        then show "if unsettled (fst Y) v \<noteq> {} then settled_order (fst Z) v = settled_order (fst Y) v @ [next_target (fst Y) v]
+          else settled_order (fst Z) v = settled_order (fst Y) v \<and> settled (fst Z) v = settled (fst Y) v"
+        proof cases
+          case 1 then show ?thesis using JZ unfolding J_def by blast
+        next
+          case 2 then show ?thesis using True J1(7,8) by (simp add: Z)
+        qed
+      qed
+      have Cc: "(\<forall>v<n. inv_row_dp Z v) \<and> inv_cache Z \<and> inv_sources_via (fst Z) \<and> inv_edge_pointer (fst Z)
+          \<and> inv_outside (fst Z) \<and> queue (fst Z) = []" using JZ unfolding J_def by blast
+      show ?thesis unfolding res J_def using A B Cc by blast
+    next
+      case False
+      note E = END(1)[OF i False]
+      have hd: "stack st i \<noteq> []" "hd (stack st i) = next_target st i" using E J1(9) ut by simp_all
+      have res: "run_source_dp i Z = (settle_dp i (next_target st i) st, a)" using hd by (simp add: run_source_dp_def Z)
+      have ne: "unsettled st i \<noteq> {}" using False ut by simp
+      have Dt: "distance st i (next_target st i) = Some (the (\<delta> i (next_target st i)))"
+        and Pt: "parent st i (next_target st i) = tree_parent i (next_target st i)" using E J1(10,11) ut by simp_all
+      note SR = settle_dp_rows[OF J1(1-5) i ne HOL.refl Dt Pt]
+      have qq: "queue (settle_dp i (next_target st i) st) = []" using J1(6) by (simp add: settle_dp_simps)
+      have later: "settled_order (settle_dp i (next_target st i) st) v = settled_order (fst Y) v \<and> settled (settle_dp i (next_target st i) st) v = settled (fst Y) v
+          \<and> stack (settle_dp i (next_target st i) st) v = stack (fst Y) v \<and> distance (settle_dp i (next_target st i) st) v = distance (fst Y) v
+          \<and> parent (settle_dp i (next_target st i) st) v = parent (fst Y) v" if "v < n" "Suc i \<le> v" for v
+        using JZ that by (auto simp: J_def Z settle_dp_simps)
+      have earlier: "if unsettled (fst Y) v \<noteq> {} then settled_order (settle_dp i (next_target st i) st) v = settled_order (fst Y) v @ [next_target (fst Y) v]
+          else settled_order (settle_dp i (next_target st i) st) v = settled_order (fst Y) v \<and> settled (settle_dp i (next_target st i) st) v = settled (fst Y) v"
+        if "v < Suc i" for v
+      proof (cases "v = i")
+        case True then show ?thesis using False SR(6) J1(7) ut by simp
+      next
+        case False
+        then have vi: "v < i" using that by simp
+        have so: "settled_order (settle_dp i (next_target st i) st) v = settled_order st v"
+          "settled (settle_dp i (next_target st i) st) v = settled st v" using False by (simp_all add: settle_dp_simps)
+        have old: "if unsettled (fst Y) v \<noteq> {} then settled_order st v = settled_order (fst Y) v @ [next_target (fst Y) v]
+          else settled_order st v = settled_order (fst Y) v \<and> settled st v = settled (fst Y) v"
+          using JZ vi unfolding J_def Z fst_conv by blast
+        show ?thesis using old unfolding so .
+      qed
+      show ?thesis unfolding J_def res fst_conv using SR(1-5) qq later earlier by blast
+    qed
+  qed
+  have "J i (fold run_source_dp [0..<i] Y)" if "i \<le> n" for i
+    using that
+  proof (induction i)
+    case 0
+    have "queue (fst Y) = []" using RC(2) .
+    then show ?case using D(1,8,5,6,7) by (simp add: J_def)
+  next
+    case (Suc i) then show ?case using step by simp
+  qed
+  then have JN: "J n (round_dp X)" by (simp add: round_dp_def Y_def)
+  have rows: "inv_rows_dp (round_dp X)" using JN by (simp add: J_def inv_rows_dp_def)
+  have len: "length (settled_order (fst (round_dp X)) v) = Suc k" if v: "v < n" and ne: "unsettled (fst (round_dp X)) v \<noteq> {}" for v
+  proof (cases "unsettled (fst Y) v = {}")
+    case True
+    then have "settled (fst (round_dp X)) v = settled (fst Y) v" using JN v by (auto simp: J_def)
+    then have "unsettled (fst (round_dp X)) v = {}" using True by (simp add: unsettled'_def)
+    then show ?thesis using ne by simp
+  next
+    case False
+    have "settled_order (fst Y) v = settled_order (fst X) v" "unsettled (fst Y) v = unsettled (fst X) v"
+      using RF(1,2) by (simp_all add: Y_def unsettled'_def)
+    then have "length (settled_order (fst Y) v) = k" using I v False by (auto simp: inv_round_dp_def)
+    then show ?thesis using JN v False by (auto simp: J_def)
+  qed
+  show ?thesis using rows len by (simp add: inv_round_dp_def)
+qed
+
+lemma init_dp_fields_all:
+  "(\<forall>v. settled_order (fold init_source_dp [0..<i] initial_state) v = (if v < i then [v] else []))
+   \<and> (\<forall>v z. settled (fold init_source_dp [0..<i] initial_state) v z \<longleftrightarrow> v < i \<and> z = v)
+   \<and> (\<forall>v z. distance (fold init_source_dp [0..<i] initial_state) v z = (if v < i \<and> z = v then Some (0, 0) else None))
+   \<and> (\<forall>v. stack (fold init_source_dp [0..<i] initial_state) v = [])
+   \<and> (\<forall>x u. sources_via (fold init_source_dp [0..<i] initial_state) x u = [])
+   \<and> (\<forall>e. edge_pointer (fold init_source_dp [0..<i] initial_state) e = 0)
+   \<and> queue (fold init_source_dp [0..<i] initial_state) = []"
+proof (induction i)
+  case 0 then show ?case by (simp add: initial_state_def)
+next
+  case (Suc i)
+  then show ?case by (auto simp: init_source_dp_def settle_dp_simps)
+qed
+
+lemma init_dp_fields:
+  "settled_order (fold init_source_dp [0..<i] initial_state) v = (if v < i then [v] else [])"
+  "settled (fold init_source_dp [0..<i] initial_state) v z \<longleftrightarrow> v < i \<and> z = v"
+  "distance (fold init_source_dp [0..<i] initial_state) v z = (if v < i \<and> z = v then Some (0, 0) else None)"
+  "stack (fold init_source_dp [0..<i] initial_state) v = []"
+  "sources_via (fold init_source_dp [0..<i] initial_state) x u = []"
+  "edge_pointer (fold init_source_dp [0..<i] initial_state) e = 0"
+  "queue (fold init_source_dp [0..<i] initial_state) = []"
+  using init_dp_fields_all[of i] by blast+
+
+lemma init_round_dp: "inv_round_dp 1 (fold init_source_dp [0..<n] initial_state, initial_aux)"
+proof -
+  let ?st = "fold init_source_dp [0..<n] initial_state"
+  note F = init_dp_fields[where i=n]
+  have row: "inv_row_dp (?st, initial_aux) v" if v: "v < n" for v
+  proof -
+    have L: "inv_settled_order 1 ?st v"
+    proof -
+      have sv: "\<kappa> v v < \<kappa> v z" if rz: "reachable v z" and zv: "z \<noteq> v" for z
+      proof -
+        obtain d where d: "\<delta> v z = Some d" using reachable_delta[OF rz] by blast
+        have "(0,0) < d" using delta_pos[OF d zv] .
+        then show ?thesis using d by (simp add: kappa_def key_less_iff)
+      qed
+      have "card (reachable_set v) \<ge> 1" using card_reachable_set_pos[of v] by simp
+      then show ?thesis using v sv F(1,2) by (auto simp: inv_settled_order_def less_le_not_le)
+    qed
+    have L': "inv_settled_order (length (settled_order ?st v)) ?st v" using L F(1) v by simp
+    have DS: "inv_distance_dp ?st v" using v F(1,3) by (auto simp: inv_distance_dp_def)
+    have H: "inv_stack_dp (?st, initial_aux) v" using F(4) by (simp add: inv_stack_dp_def)
+    show ?thesis using L' DS H F(1) v by (simp add: inv_row_dp_def)
+  qed
+  have C: "inv_cache (?st, initial_aux)" by (simp add: inv_cache_def initial_aux_def)
+  have SV: "inv_sources_via ?st" using F(1,5) by (auto simp: inv_sources_via_def)
+  have P: "inv_edge_pointer ?st" using F(6) by (simp add: inv_edge_pointer_def)
+  have O: "inv_outside ?st" using F(1,2,4) by (simp add: inv_outside_def)
+  have len: "length (settled_order ?st v) = 1" if "v < n" for v using F(1) that by simp
+  show ?thesis using row C SV P O F(7) len by (simp add: inv_round_dp_def inv_rows_dp_def)
+qed
+
+lemma rounds_dp: "inv_round_dp (Suc i) ((round_dp ^^ i) (fold init_source_dp [0..<n] initial_state, initial_aux))"
+proof (induction i)
+  case 0 then show ?case using init_round_dp by simp
+next
+  case (Suc i) then show ?case using round_dp_correct by simp
+qed
+
+text \<open>The Double-Pruned variation computes the distance pairs and the selected
+  shortest-path tree, for every weight type.\<close>
+theorem prr_double_pruned_correct:
+  assumes v: "v < n"
+  shows "set (settled_order prr_double_pruned v) = reachable_set v" "distance prr_double_pruned v z = \<delta> v z"
+    "reachable v z \<Longrightarrow> z \<noteq> v \<Longrightarrow> parent prr_double_pruned v z = tree_parent v z"
+proof -
+  have I: "inv_round_dp n prr_double_pruned_run"
+    using rounds_dp[of "n - 1"] v by (simp add: prr_double_pruned_run_def)
+  have R: "inv_row_dp prr_double_pruned_run v" using I v by (simp add: inv_round_dp_def inv_rows_dp_def)
+  note RD = inv_row_dp_D[OF R, folded prr_double_pruned_def]
+  have un: "unsettled prr_double_pruned v = {}"
+  proof (rule ccontr)
+    assume ne: "unsettled prr_double_pruned v \<noteq> {}"
+    then have "length (settled_order prr_double_pruned v) = n" using I v by (simp add: inv_round_dp_def prr_double_pruned_def)
+    moreover have "length (settled_order prr_double_pruned v) < n"
+    proof -
+      have sub: "set (settled_order prr_double_pruned v) \<subseteq> reachable_set v" using RD(1) by (simp add: inv_settled_order_def)
+      have "set (settled_order prr_double_pruned v) \<subset> reachable_set v" using sub ne inv_settled_order_full_iff[OF RD(1)] by auto
+      then have "card (set (settled_order prr_double_pruned v)) < card (reachable_set v)" by (rule psubset_card_mono[OF finite_reachable_set])
+      then show ?thesis using inv_settled_order_card[OF RD(1)] card_reachable_set_le[OF v] by simp
+    qed
+    ultimately show False by simp
+  qed
+  have sub: "set (settled_order prr_double_pruned v) \<subseteq> reachable_set v" using RD(1) by (simp add: inv_settled_order_def)
+  show eq: "set (settled_order prr_double_pruned v) = reachable_set v" using inv_settled_order_full_iff[OF RD(1)] un by simp
+  show "distance prr_double_pruned v z = \<delta> v z"
+  proof (cases "reachable v z")
+    case True then show ?thesis using RD(2) eq by (auto simp: inv_distance_dp_def)
+  next
+    case False
+    then have zL: "z \<notin> set (settled_order prr_double_pruned v)" using eq by simp
+    have "distance prr_double_pruned v z = None"
+    proof (rule ccontr)
+      assume "distance prr_double_pruned v z \<noteq> None"
+      then show False using distance_dp_lower(1)[OF RD(1) RD(2) zL] False by simp
+    qed
+    moreover have "\<delta> v z = None" using False by (simp add: delta_None_iff)
+    ultimately show ?thesis by simp
+  qed
+  show "reachable v z \<Longrightarrow> z \<noteq> v \<Longrightarrow> parent prr_double_pruned v z = tree_parent v z" using RD(2) eq by (auto simp: inv_distance_dp_def)
+qed
+
 end
 
 end
