@@ -129,10 +129,10 @@ The CLI `build/prr [FILE]` reads a graph from `FILE` or stdin. The format is `n 
 | `pruned_report_and_run` | PR&R written directly from Algorithms 3 and 4 of the paper | non-negative |
 | `dijkstra` | `n` runs of Dijkstra on (distance, edges) pairs | non-negative |
 | `floyd_warshall` | Floyd–Warshall on (distance, edges) pairs | signed, no negative cycle |
-| `bellman_ford` | a potential from a virtual source, or a negative cycle | signed |
 | `johnson` | Bellman–Ford potential, then the reference PR&R | signed |
 
-`adjacency.hpp` groups the edges by source for PR&R and Dijkstra.
+Two helpers support them: `bellman_ford` computes the potential for `johnson` (or detects a negative cycle,
+which the tests use as ground truth), and `adjacency` groups the edges by source for PR&R and Dijkstra.
 
 `cpp/tests/prr_test.cpp` is a standalone test program with no framework. It covers:
 
