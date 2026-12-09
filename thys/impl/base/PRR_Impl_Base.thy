@@ -1,7 +1,7 @@
 section \<open>Implementation of PR\&R: infrastructure and memory wrappers\<close>
 theory PRR_Impl_Base
   imports
-    PRR_Math.PRR_State
+    PRR_Memory.PRR_Memory
     "PRR_LLVM_Base.Hnr_Primitives_Experiment"
     "PRR_LLVM_Base.NREST_Automation"
     "PRR_LLVM_Base.Refine_Heuristics"

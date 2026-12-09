@@ -1257,6 +1257,6 @@ export_llvm
     is "int64_t *prr_apsp(int64_t, int64_t, int64_t*, int64_t*, int64_t*)"
   "johnson_impl :: 64 word \<Rightarrow> 64 word \<Rightarrow> 64 word ptr \<Rightarrow> 64 word ptr \<Rightarrow> 64 word ptr \<Rightarrow> 64 word ptr llM"
     is "int64_t *prr_johnson(int64_t, int64_t, int64_t*, int64_t*, int64_t*)"
-  file "../../../code/prr.ll"
+  file "../../../build/generated/prr.ll"
 
 end

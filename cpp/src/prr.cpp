@@ -1,16 +1,17 @@
 #include "prr/prr.hpp"
 
+#include <stdint.h>  // the generated header uses int64_t unqualified
+
 #include <algorithm>
 #include <cstdio>
 #include <initializer_list>
 #include <limits>
-#include <string>
 
-// The verified code (code/prr.ll). Its theorems state that the input arrays are
-// left unchanged, so passing pointers into const vectors is safe.
 extern "C" {
-std::int64_t* prr_apsp(std::int64_t, std::int64_t, std::int64_t*, std::int64_t*, std::int64_t*);
-std::int64_t* prr_johnson(std::int64_t, std::int64_t, std::int64_t*, std::int64_t*, std::int64_t*);
+// prr_apsp and prr_johnson, generated together with prr.ll by the export_llvm command at
+// the end of thys/impl/johnson/PRR_Johnson_Impl.thy. Their theorems state that the input
+// arrays are left unchanged, so passing pointers into const vectors is safe.
+#include "prr.h"
 
 // Runtime support required by code generated with Isabelle/LLVM.
 [[noreturn]] void isabelle_llvm_abort() {
@@ -137,9 +138,10 @@ std::optional<DistanceMatrix> johnson(const CsrGraph& g) {
     wabs = std::max(wabs, w < 0 ? static_cast<u128>(-(w + 1)) + 1 : static_cast<u128>(w));
   const u128 n = static_cast<u128>(g.num_vertices()), m = static_cast<u128>(g.num_edges());
   if (!below_limit({n + 1, n * m + n + 1, wabs}))
-    throw precondition_error("weights too large: (n+1) * (n*m + n + 1) * max|weight| must be below 2^62");
-  std::int64_t* out = prr_johnson(g.num_vertices(), g.num_edges(), mut(g.offsets()), mut(g.targets()),
-                                  mut(g.weights()));
+    throw precondition_error(
+        "weights too large: (n+1) * (n*m + n + 1) * max|weight| must be below 2^62");
+  std::int64_t* out = prr_johnson(g.num_vertices(), g.num_edges(), mut(g.offsets()),
+                                  mut(g.targets()), mut(g.weights()));
   // jout: out[0] = 1 for a negative cycle; the distance of (s,t) at 1 + s*n + t,
   // edges + 1 at 1 + n*n + s*n + t.
   DistanceMatrix result(g.num_vertices(), out, 1);

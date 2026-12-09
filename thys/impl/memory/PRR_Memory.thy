@@ -1,5 +1,5 @@
 section \<open>Concrete Memory Layout of PR\&R\<close>
-theory PRR_State
+theory PRR_Memory
   imports "PRR_Generic.PRR_Abstract"
 begin
 

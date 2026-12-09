@@ -3,9 +3,11 @@
 //   * hand-written edge cases: empty graph, self-loops, parallel edges, ties,
 //     unreachable vertices, negative cycles;
 //   * the preconditions of the theorems are checked by the binding;
-//   * random graphs: the verified code agrees with the references in prr/reference.hpp.
+//   * random graphs: the verified code agrees with the references in cpp/testing.
 //
 // Exit status 0 iff every check passed.
+#include "prr/prr.hpp"
+
 #include <cstdint>
 #include <iostream>
 #include <limits>
@@ -13,22 +15,21 @@
 #include <type_traits>
 #include <vector>
 
-#include "prr/prr.hpp"
-#include "prr/reference.hpp"
 #include "random_graphs.hpp"
+#include "reference.hpp"
 
 namespace {
 
 int failures = 0;
 int checks = 0;
 
-#define CHECK(cond)                                                                   \
-  do {                                                                                \
-    ++checks;                                                                         \
-    if (!(cond)) {                                                                    \
-      ++failures;                                                                     \
+#define CHECK(cond)                                                                 \
+  do {                                                                              \
+    ++checks;                                                                       \
+    if (!(cond)) {                                                                  \
+      ++failures;                                                                   \
       std::cerr << __FILE__ << ':' << __LINE__ << ": check failed: " #cond << '\n'; \
-    }                                                                                 \
+    }                                                                               \
   } while (false)
 
 #define CHECK_THROWS(expr)                     \
@@ -49,14 +50,6 @@ using prr::weight_t;
 
 constexpr weight_t kLimit = weight_t{1} << 62;
 
-bool same(const prr::DistanceMatrix& a, const prr::ref::Matrix& b) {
-  if (a.size() != b.size()) return false;
-  for (vertex_t s = 0; s < a.size(); ++s)
-    for (vertex_t t = 0; t < a.size(); ++t)
-      if (a(s, t) != b(s, t)) return false;
-  return true;
-}
-
 prr::DistanceMatrix apsp(vertex_t n, const std::vector<Edge>& edges) {
   return prr::apsp(prr::CsrGraph::from_edges(n, edges));
 }
@@ -75,8 +68,10 @@ void test_csr() {
   const auto g = prr::CsrGraph::from_edges(3, edges);
   CHECK(g.num_vertices() == 3);
   CHECK(g.num_edges() == 4);
-  CHECK((std::vector(g.offsets().begin(), g.offsets().end()) == std::vector<std::int64_t>{0, 2, 2, 4}));
-  CHECK((std::vector(g.targets().begin(), g.targets().end()) == std::vector<std::int64_t>{1, 2, 0, 2}));
+  CHECK((std::vector(g.offsets().begin(), g.offsets().end()) ==
+         std::vector<std::int64_t>{0, 2, 2, 4}));
+  CHECK((std::vector(g.targets().begin(), g.targets().end()) ==
+         std::vector<std::int64_t>{1, 2, 0, 2}));
   CHECK((std::vector(g.weights().begin(), g.weights().end()) == std::vector<weight_t>{3, 1, 4, 5}));
 
   const auto empty = prr::CsrGraph::from_edges(0, {});
@@ -118,13 +113,13 @@ void test_small_graphs() {
     CHECK(d(0, 3) == (DistancePair{3, 3}));
   }
   {  // Signed weights without a negative cycle (examples/negative.txt).
-    const std::vector<Edge> edges{{0, 1, 4}, {0, 2, 2}, {2, 1, -3}, {1, 3, 2},
-                                  {3, 4, -1}, {2, 4, 5}, {4, 0, 3}, {1, 4, 6}};
+    const std::vector<Edge> edges{{0, 1, 4},  {0, 2, 2}, {2, 1, -3}, {1, 3, 2},
+                                  {3, 4, -1}, {2, 4, 5}, {4, 0, 3},  {1, 4, 6}};
     const auto d = johnson(5, edges);
     CHECK(d.has_value());
     CHECK(d && (*d)(0, 1) == (DistancePair{-1, 2}));
     CHECK(d && (*d)(0, 4) == (DistancePair{0, 4}));
-    CHECK(d && same(*d, prr::ref::floyd_warshall(5, edges)));
+    CHECK(d && prr::reference::agrees(*d, prr::reference::floyd_warshall(5, edges)));
   }
   {  // Negative cycles, also ones not reachable from vertex 0.
     CHECK(!johnson(4, {{0, 1, 1}, {1, 2, -2}, {2, 1, 1}, {2, 3, 1}, {3, 0, 1}}));
@@ -170,8 +165,9 @@ void test_random() {
     vertex_t n;
     std::int64_t m;
   };
-  const std::vector<Case> cases{{1, 0},   {1, 3},   {2, 3},    {3, 9},    {5, 4},    {10, 30},
-                                {12, 140}, {40, 200}, {80, 160}, {100, 1000}, {150, 3000}, {200, 400}};
+  const std::vector<Case> cases{{1, 0},    {1, 3},      {2, 3},      {3, 9},
+                                {5, 4},    {10, 30},    {12, 140},   {40, 200},
+                                {80, 160}, {100, 1000}, {150, 3000}, {200, 400}};
   int graphs = 0;
   for (const auto& [n, m] : cases) {
     for (std::uint64_t seed = 1; seed <= 6; ++seed) {
@@ -180,12 +176,13 @@ void test_random() {
 
       // Non-negative weights; a small range gives many ties.
       for (const weight_t hi : {weight_t{0}, weight_t{3}, weight_t{1000}}) {
-        const auto edges = prr::testing::random_edges(n, m, 0, hi, s + static_cast<std::uint64_t>(hi));
+        const auto edges =
+            prr::testing::random_edges(n, m, 0, hi, s + static_cast<std::uint64_t>(hi));
         const auto d = apsp(n, edges);
-        const auto dij = prr::ref::dijkstra_apsp(n, edges);
-        CHECK(same(d, dij));
-        CHECK(prr::ref::pruned_report_and_run(n, edges) == dij);
-        if (small) CHECK(prr::ref::floyd_warshall(n, edges) == dij);
+        const auto dij = prr::reference::dijkstra_apsp(n, edges);
+        CHECK(prr::reference::agrees(d, dij));
+        CHECK(prr::reference::pruned_report_and_run(n, edges) == dij);
+        if (small) CHECK(prr::reference::floyd_warshall(n, edges) == dij);
         ++graphs;
       }
 
@@ -193,9 +190,9 @@ void test_random() {
       {
         const auto edges = prr::testing::random_potential_edges(n, m, 5, 10, s);
         const auto d = johnson(n, edges);
-        const auto r = prr::ref::johnson(n, edges);
-        CHECK(d && r && same(*d, *r));
-        if (small && d) CHECK(same(*d, prr::ref::floyd_warshall(n, edges)));
+        const auto r = prr::reference::johnson(n, edges);
+        CHECK(d && r && prr::reference::agrees(*d, *r));
+        if (small && d) CHECK(prr::reference::agrees(*d, prr::reference::floyd_warshall(n, edges)));
         ++graphs;
       }
 
@@ -203,13 +200,14 @@ void test_random() {
       {
         const std::int64_t sparse = n <= 3 ? m : n * 3 / 4;
         for (const std::int64_t mm : {sparse, m}) {
-          const auto edges = prr::testing::random_edges(n, mm, -3, 9, s + 17 + static_cast<std::uint64_t>(mm));
+          const auto edges =
+              prr::testing::random_edges(n, mm, -3, 9, s + 17 + static_cast<std::uint64_t>(mm));
           const auto d = johnson(n, edges);
-          const bool negative = prr::ref::negative_cycle(n, edges);
+          const bool negative = prr::reference::negative_cycle(n, edges);
           CHECK(d.has_value() == !negative);
           if (d && !negative) {
-            CHECK(same(*d, *prr::ref::johnson(n, edges)));
-            if (small) CHECK(same(*d, prr::ref::floyd_warshall(n, edges)));
+            CHECK(prr::reference::agrees(*d, *prr::reference::johnson(n, edges)));
+            if (small) CHECK(prr::reference::agrees(*d, prr::reference::floyd_warshall(n, edges)));
           }
           ++graphs;
         }

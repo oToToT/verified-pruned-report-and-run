@@ -28,7 +28,7 @@ theorem (in prr_csr) prr_impl_correct:
 
 * **Input.** The graph is given in CSR form: `off` has length `n+1`, and the out-edges of `x` are
   `dst[off[x] ..< off[x+1]]` with weights `wt[...]`. There are `m' = length dst` edges.
-  * The locale `prr_csr` (`thys/PRR_State.thy`) states the input conditions: `off` is monotone, targets are
+  * The locale `prr_csr` (`thys/impl/memory/PRR_Memory.thy`) states the input conditions: `off` is monotone, targets are
     `< n`, there are no repeated edges, and the sizes are bounded.
   * The size bounds are that the memory size `24 + 13n² + 5n + 3m` and `(n+1) · max weight` are both below
     `2^62`.
@@ -48,24 +48,29 @@ There is no `sorry` and no `quick_and_dirty` anywhere.
 
 Requirements:
 
-* Isabelle2026, with the AFP (2026) registered as a component (only for the proofs).
-* A checkout of [isabelle_llvm_time](https://github.com/oToToT/isabelle_llvm_time) (only for the proofs).
-* `clang` for `code/prr.ll`, and a C++20 compiler (`clang++` by default, `make CXX=g++` also works).
+* Isabelle2026, with the AFP (2026) registered as a component.
+* A checkout of [isabelle_llvm_time](https://github.com/oToToT/isabelle_llvm_time).
+* `clang` for the generated LLVM code, and a C++20 compiler (`clang++` by default, `make CXX=g++` also
+  works).
 
 ```sh
-make LLVM_TIME=/path/to/isabelle_llvm_time   # check all proofs, regenerate code/prr.ll, test, run
-make proof                                     # only check the proofs (regenerates code/prr.ll)
+make LLVM_TIME=/path/to/isabelle_llvm_time   # check the proofs, generate the code, test, run the examples
+make proof                                     # check the proofs; writes build/generated/prr.ll and prr.h
 make generic                                   # only the weight-generic theories (needs only Isabelle/HOL)
-make build                                     # compile code/prr.ll, the binding, CLI, tests and benchmark into build/
+make build                                     # compile the generated code, binding, CLI, tests and benchmark
 make run                                       # the CLI on the examples
 make test                                      # the standalone tests
 make bench                                     # the benchmark (BENCH_ARGS="--reps 5 2000:20000" for other sizes)
+make clean                                     # remove the compiled C++ (keeps the generated code)
 ```
 
-`make proof` builds the session `PRR_Johnson`, which includes `PRR`. The first build also builds the needed
-part of Isabelle/LLVM with Time and the AFP prerequisites, which takes a while. The LLVM code `code/prr.ll`
-is written by the `export_llvm` command at the end of the proof and is also committed, so everything except
-`make proof` and `make generic` works without Isabelle.
+The LLVM code is not stored in the repository: it is generated from the proof. `make proof` checks the
+sessions up to `PRR_Johnson`, whose last command, `export_llvm`, writes `build/generated/prr.ll` and the
+C header `prr.h`. The code is therefore always the one the checked theorems are about. The first run
+also builds the needed part of Isabelle/LLVM with Time (session `PRR_LLVM_Base`): about 8 minutes on 4
+cores, plus the AFP sessions it depends on if they are not built yet. Later runs check only the sessions
+whose theories changed, and rerun the last one (about a minute) to write the code. `LLVM_TIME` is needed once, to link the checkout as
+`thys/llvm_base/thys`. If `isabelle` is not on your `PATH`, pass `ISABELLE=/path/to/bin/isabelle`.
 
 ### The C++20 binding
 
@@ -101,7 +106,7 @@ The CLI `build/prr [--johnson] [FILE]` reads a graph from `FILE` or stdin and pr
 
 ### Tests and benchmark
 
-`cpp/include/prr/reference.hpp` contains unverified C++20 reference implementations:
+`cpp/testing/reference.hpp` declares unverified C++20 reference implementations (in `reference.cpp`):
 
 * PR&R written directly from Algorithms 3 and 4 of the paper.
 * Dijkstra on (distance, edges) pairs.
@@ -153,6 +158,29 @@ The input format was chosen to match the algorithm, and it also costs nothing in
 * **Conversion.** CSR is cheap to build: `CsrGraph::from_edges` converts an edge list in `O(n + m)`, which
   is under 1.3 ms for `m = 100000` in the benchmark above.
 
+## Repository layout
+
+```
+thys/                     Isabelle theories (sessions in thys/ROOT, thys/generic/ROOT, thys/llvm_base/ROOT)
+  generic/                PRR_Generic: the weight-generic algorithm, invariants, potential, Johnson
+  impl/memory/            PRR_Memory: the memory layout of the implementation
+  impl/base/              PRR_Impl_Base: costs, memory access, reading and writing the state
+  impl/core/              PRR_Core: the phases of the algorithm as NREST programs, refined to LLVM
+  impl/main/              PRR: the complete program and the final triple prr_impl_correct
+  impl/johnson/           PRR_Johnson: Bellman–Ford and reweighting, johnson_impl_correct, export_llvm
+  llvm_base/              PRR_LLVM_Base: the needed part of Isabelle/LLVM with Time (linked as thys/)
+cpp/
+  include/prr/prr.hpp     the C++20 binding (public header)
+  src/prr.cpp             its implementation, and the runtime functions the generated code calls
+  tools/prr_cli.cpp       the command-line tool build/prr
+  testing/                unverified references and random graphs, for the tests and the benchmark
+  tests/prr_test.cpp      the standalone tests
+  bench/prr_bench.cpp     the benchmark
+docs/proof-design.md      how the proof is organised, and where it departs from the paper
+examples/                 example graphs for make run
+build/                    generated: build/generated/prr.ll and prr.h, objects, binaries
+```
+
 ## Structure of the proof
 
 | File | Contents |
@@ -160,22 +188,22 @@ The input format was chosen to match the algorithm, and it also costs nothing in
 | `thys/generic/PRR_Graph.thy` | The class `weight`; distance pairs `δ`, the selected shortest-path tree (`tree_parent`, `tree_first_hop`), suffix and pruning lemmas |
 | `thys/generic/PRR_Abstract.thy` | PR&R as a state machine on an abstract state, its invariants (correctness), the potential `Φ` (running time), `final_correct` |
 | `thys/generic/PRR_Algorithm.thy` | The whole algorithm as one function counting its weight operations; `prr_correct`, `prr_weight_ops` for every weight type |
-| `thys/PRR_State.thy` | The memory layout: one array of 64-bit words, the abstraction `alpha` and the well-formedness `well_formed_memory` |
-| `thys/impl/base/PRR_Impl_Base.thy` | Cost bundle `each_operation`, memory access, linked lists (stack `H`, lists `C`), reading and writing the abstract fields |
-| `thys/impl/base/PRR_Impl_Steps.thy` | The elementary steps (`relax`, `offer`, …) as NREST programs and their LLVM refinement; a while rule with a potential |
-| `thys/impl/PRR_Impl.thy` | Specifications of the elementary steps |
-| `thys/impl/PRR_Setup.thy` | Allocating and initialising the memory from the CSR input |
-| `thys/impl/PRR_Loops.thy` | Settle and Relax loops, potential bookkeeping |
-| `thys/impl/PRR_Rounds.thy` | Initial Report, Additional Report, Run, the round loop, initialisation |
-| `thys/impl/main/PRR_Main.thy` | The complete program, its specification and the final Hoare triple |
 | `thys/generic/PRR_Johnson.thy` | Johnson's reweighting for every ordered group: negative cycles, potentials, Bellman–Ford, `johnson_None`, `johnson_Some` |
-| `thys/impl/johnson/PRR_Johnson_Impl.thy` | Signed 64-bit Bellman–Ford, check, reweighting, call of PR&R, output; the LLVM export of both functions and the triple `johnson_impl_correct` |
-| `llvm_base/ROOT` | The session of the unmodified Isabelle/LLVM with Time theories that the proof needs |
-| `code/prr.ll`, `code/prr.h` | The generated LLVM code and its C header (`prr_apsp`, `prr_johnson`) |
-| `cpp/include/prr/prr.hpp`, `cpp/src/prr.cpp` | The C++20 binding (unverified) |
-| `cpp/include/prr/reference.hpp` | Unverified C++20 references: PR&R, Dijkstra, Bellman–Ford, Floyd–Warshall, Johnson |
-| `cpp/tools/prr_cli.cpp` | The command-line tool `build/prr` |
-| `cpp/tests/prr_test.cpp`, `cpp/bench/prr_bench.cpp`, `cpp/common/random_graphs.hpp` | Tests and benchmark |
+| `thys/impl/memory/PRR_Memory.thy` | The memory layout: one array of 64-bit words, the abstraction `alpha` and the well-formedness `well_formed_memory` |
+| `thys/impl/base/PRR_Impl_Base.thy` | Cost bundle `each_operation`, memory access, linked lists (stack `H`, lists `C`), reading and writing the abstract fields |
+| `thys/impl/base/PRR_Impl_Steps.thy` | The elementary steps (`relax`, `offer`, …) as NREST programs and their LLVM refinement |
+| `thys/impl/core/PRR_Impl.thy` | Specifications of the elementary steps |
+| `thys/impl/core/PRR_Setup.thy` | Allocating and initialising the memory from the CSR input |
+| `thys/impl/core/PRR_Loops.thy` | Settle and Relax loops, potential bookkeeping |
+| `thys/impl/core/PRR_Rounds.thy` | Initial Report, Additional Report, Run, the round loop, initialisation |
+| `thys/impl/main/PRR_Main.thy` | The complete program, its specification and the final Hoare triple |
+| `thys/impl/johnson/PRR_Johnson_Impl.thy` | Signed 64-bit Bellman–Ford, check, reweighting, call of PR&R, output; the triple `johnson_impl_correct` and the LLVM export of both functions |
+
+Each phase of the algorithm is specified with the cost `K + ψ(before) − ψ(after)`, where `ψ` is a weighted
+sum of the potential functions in `thys/generic/PRR_Abstract.thy`. The costs telescope over the run, so the
+total is bounded by the initial potential plus `O(n + m)` per round. `ψ` is at most `700·n² + 1150·n·m`
+initially. [`docs/proof-design.md`](docs/proof-design.md) explains the invariants, the potential that
+replaces the paper's Lemma 9, and the memory layout.
 
 ### Names in the theories
 
@@ -200,11 +228,6 @@ of the memory array, and `well_formed_memory` states its invariants. Suffixes: `
 the NREST monad with costs, `foo_impl` is the LLVM code that sepref generates from it, and `foo_prog_spec`
 is its specification. `$each_operation k` is a cost budget of `k` of each elementary LLVM operation.
 Variables keep the paper's names (`n`, `m`, `s`, `t`, `x`, `u`, `w`, `E`).
-
-Each phase of the algorithm is specified with the cost `K + ψ(before) − ψ(after)`, where `ψ` is a weighted
-sum of the potential functions in `thys/generic/PRR_Abstract.thy`. The costs telescope over the run, so the total is
-bounded by the initial potential plus `O(n(n+m))` per-round overhead. `ψ` is at most
-`700·n² + 1150·n·m` initially.
 
 ## Weight types
 
@@ -238,13 +261,13 @@ monotone. The edge weights must be non-negative. `nat`, `int`, `rat` and `real` 
   So PR&R is an `O(n(n+m))` algorithm in the comparison-addition model, for example with real weights
   on a real RAM. `corollary prr_real` states the real instance explicitly.
 * **The compiled code.** The LLVM program implements the same elementary steps (`relax`, `offer`,
-  `settle`, …). Its proof (sessions `PRR_Math` … `PRR`) uses the `nat` instance of the generic theory, with
+  `settle`, …). Its proof (sessions `PRR_Memory` … `PRR`) uses the `nat` instance of the generic theory, with
   weights stored as 64-bit words. The bounds in `prr_csr` make sure that no sum overflows. The final
   triple `prr_impl_correct` is therefore the generic correctness theorem specialised to 64-bit integers.
   Its cost bound counts every LLVM instruction, including address arithmetic.
 * **Other machine types.** Another exact type would be a new instance of the same generic theory, for
   example 32-bit integers, fixed-point numbers, or exact rationals (with a big-number library). Getting
-  code for it means changing the layout in `PRR_State.thy` to store weights of that type. The algorithmic
+  code for it means changing the layout in `PRR_Memory.thy` to store weights of that type. The algorithmic
   proof does not change.
 * **Floating point is not an instance.** IEEE addition rounds, so it is not associative and not
   cancellative. The proof of PR&R depends on the suffix property of shortest paths (a sub-path of a

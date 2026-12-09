@@ -1,50 +1,31 @@
-// Unverified C++20 reference implementations, used by the tests and the benchmark.
-//
-//   pruned_report_and_run  PR&R (Algorithms 3 and 4 of arXiv:2612.10885), straight from
-//                          the paper, with the same data structures as the verified code
-//   dijkstra_apsp          n runs of Dijkstra on (distance, edges) pairs
-//   negative_cycle         Bellman-Ford from a virtual source
-//   floyd_warshall         Floyd-Warshall on (distance, edges) pairs
-//   johnson                Bellman-Ford potential, then pruned_report_and_run
-//
-// All of them take the edge list as it is: parallel edges and self-loops are allowed.
-// They compute the same function as the verified code: for every pair (s, t), the
-// lexicographically least (distance, number of edges) over all walks from s to t.
-#pragma once
+#include "reference.hpp"
 
-#include <cstddef>
-#include <cstdint>
 #include <functional>
-#include <optional>
 #include <queue>
-#include <span>
 #include <stdexcept>
 #include <tuple>
-#include <vector>
 
-#include "prr/prr.hpp"
+namespace prr::reference {
 
-namespace prr::ref {
+Matrix::Matrix(vertex_t n) : n_(n), cells_(static_cast<std::size_t>(n * n)) {}
 
-// The n x n matrix of distance pairs; nullopt for unreachable pairs.
-class Matrix {
- public:
-  explicit Matrix(vertex_t n) : n_(n), cells_(static_cast<std::size_t>(n * n)) {}
-  vertex_t size() const noexcept { return n_; }
-  std::optional<DistancePair>& operator()(vertex_t s, vertex_t t) {
-    return cells_[static_cast<std::size_t>(s * n_ + t)];
-  }
-  const std::optional<DistancePair>& operator()(vertex_t s, vertex_t t) const {
-    return cells_[static_cast<std::size_t>(s * n_ + t)];
-  }
-  friend bool operator==(const Matrix&, const Matrix&) = default;
+std::optional<DistancePair>& Matrix::operator()(vertex_t s, vertex_t t) {
+  return cells_[static_cast<std::size_t>(s * n_ + t)];
+}
 
- private:
-  vertex_t n_;
-  std::vector<std::optional<DistancePair>> cells_;
-};
+const std::optional<DistancePair>& Matrix::operator()(vertex_t s, vertex_t t) const {
+  return cells_[static_cast<std::size_t>(s * n_ + t)];
+}
 
-namespace detail {
+bool agrees(const DistanceMatrix& verified, const Matrix& expected) {
+  if (verified.size() != expected.size()) return false;
+  for (vertex_t s = 0; s < verified.size(); ++s)
+    for (vertex_t t = 0; t < verified.size(); ++t)
+      if (verified(s, t) != expected(s, t)) return false;
+  return true;
+}
+
+namespace {
 
 // Out-edges grouped by source, in input order within a source.
 struct Adjacency {
@@ -67,19 +48,19 @@ struct Adjacency {
   }
 };
 
-}  // namespace detail
+}  // namespace
 
 // Pruned Report-and-Run for non-negative weights, O(n(n+m)) time and O(n^2 + m) space.
-// The state is the one of the paper (and of thys/PRR_State.thy):
+// The state is the one of the paper (record prr_state in thys/generic/PRR_Abstract.thy):
 //   D[s][t], P[s][t], S[s][t]  tentative distance pair, predecessor and first vertex after s
 //   settled[s][t], L[s]        settled flags and the settled vertices of s in order
 //   H[s]                       deletable stack of (key, vertex), keys decreasing towards the top
 //   C[x][u]                    the sources s with x settled from s and S[s][x] = u
 //   ptr[e]                     per edge (s, u): how far into L[u] Initial Report has looked
-inline Matrix pruned_report_and_run(vertex_t n, std::span<const Edge> edges) {
+Matrix pruned_report_and_run(vertex_t n, std::span<const Edge> edges) {
   for (const Edge& e : edges)
     if (e.weight < 0) throw std::invalid_argument("negative weight");
-  const detail::Adjacency adj(n, edges);
+  const Adjacency adj(n, edges);
   const auto N = static_cast<std::size_t>(n);
   constexpr std::int64_t kNone = -1;
 
@@ -100,11 +81,16 @@ inline Matrix pruned_report_and_run(vertex_t n, std::span<const Edge> edges) {
   std::vector<std::int64_t> queue;  // Q
   std::vector<char> in_q(N, 0);
 
-  auto at = [N](std::int64_t s, std::int64_t v) { return static_cast<std::size_t>(s) * N + static_cast<std::size_t>(v); };
+  auto at = [N](std::int64_t s, std::int64_t v) {
+    return static_cast<std::size_t>(s) * N + static_cast<std::size_t>(v);
+  };
 
   auto h_remove = [&](std::int64_t s, std::int64_t v) {
     const std::int64_t a = h_above[at(s, v)], b = h_below[at(s, v)];
-    if (a == kNone) h_top[s] = b; else h_below[at(s, a)] = b;
+    if (a == kNone)
+      h_top[s] = b;
+    else
+      h_below[at(s, a)] = b;
     if (b != kNone) h_above[at(s, b)] = a;
     in_h[at(s, v)] = 0;
   };
@@ -122,7 +108,8 @@ inline Matrix pruned_report_and_run(vertex_t n, std::span<const Edge> edges) {
   auto relax = [&](std::int64_t s, std::int64_t x, std::int64_t t, weight_t w) {
     if (settled[at(s, t)]) return;
     const auto cand = std::tuple(dist[at(s, x)] + w, hops[at(s, x)] + 1, x);
-    if (hops[at(s, t)] == kNone || cand < std::tuple(dist[at(s, t)], hops[at(s, t)], pred[at(s, t)])) {
+    if (hops[at(s, t)] == kNone ||
+        cand < std::tuple(dist[at(s, t)], hops[at(s, t)], pred[at(s, t)])) {
       dist[at(s, t)] = std::get<0>(cand);
       hops[at(s, t)] = std::get<1>(cand);
       pred[at(s, t)] = x;
@@ -166,9 +153,13 @@ inline Matrix pruned_report_and_run(vertex_t n, std::span<const Edge> edges) {
     for (std::int64_t s = 0; s < n; ++s) {
       for (std::size_t e = adj.start[s]; e < adj.start[s + 1]; ++e) {
         const std::int64_t u = adj.edges[e].to;
-        while (ptr[e] < order_len[u] && settled[at(s, order[at(u, static_cast<std::int64_t>(ptr[e]))])]) ++ptr[e];
-        if (ptr[e] < order_len[u]) offer(s, order[at(u, static_cast<std::int64_t>(ptr[e]))]);
-        else if (h_top[u] != kNone) offer(s, h_top[u]);
+        while (ptr[e] < order_len[u] &&
+               settled[at(s, order[at(u, static_cast<std::int64_t>(ptr[e]))])])
+          ++ptr[e];
+        if (ptr[e] < order_len[u])
+          offer(s, order[at(u, static_cast<std::int64_t>(ptr[e]))]);
+        else if (h_top[u] != kNone)
+          offer(s, h_top[u]);
       }
     }
     // Additional Report.
@@ -195,10 +186,10 @@ inline Matrix pruned_report_and_run(vertex_t n, std::span<const Edge> edges) {
 }
 
 // n runs of Dijkstra with a binary heap on (distance, edges), O(n m log m).
-inline Matrix dijkstra_apsp(vertex_t n, std::span<const Edge> edges) {
+Matrix dijkstra_apsp(vertex_t n, std::span<const Edge> edges) {
   for (const Edge& e : edges)
     if (e.weight < 0) throw std::invalid_argument("negative weight");
-  const detail::Adjacency adj(n, edges);
+  const Adjacency adj(n, edges);
   Matrix result(n);
   using Item = std::tuple<weight_t, std::int64_t, vertex_t>;
   std::priority_queue<Item, std::vector<Item>, std::greater<>> heap;
@@ -225,7 +216,7 @@ inline Matrix dijkstra_apsp(vertex_t n, std::span<const Edge> edges) {
 // Bellman-Ford from a virtual source joined to every vertex with weight 0.
 // Returns a potential p with p[u] + w >= p[v] for every edge (u, v, w),
 // or nullopt if the graph has a cycle of negative length.
-inline std::optional<std::vector<weight_t>> potential(vertex_t n, std::span<const Edge> edges) {
+std::optional<std::vector<weight_t>> potential(vertex_t n, std::span<const Edge> edges) {
   std::vector<weight_t> p(static_cast<std::size_t>(n), 0);
   // With the virtual source there are n + 1 vertices, so n rounds settle every distance.
   for (vertex_t round = 0; round <= n; ++round) {
@@ -243,11 +234,11 @@ inline std::optional<std::vector<weight_t>> potential(vertex_t n, std::span<cons
   return std::nullopt;
 }
 
-inline bool negative_cycle(vertex_t n, std::span<const Edge> edges) { return !potential(n, edges); }
+bool negative_cycle(vertex_t n, std::span<const Edge> edges) { return !potential(n, edges); }
 
 // Floyd-Warshall on (distance, edges) pairs, O(n^3). Requires that there is no
 // negative cycle (otherwise the numbers can grow exponentially).
-inline Matrix floyd_warshall(vertex_t n, std::span<const Edge> edges) {
+Matrix floyd_warshall(vertex_t n, std::span<const Edge> edges) {
   Matrix d(n);
   for (vertex_t v = 0; v < n; ++v) d(v, v) = DistancePair{0, 0};
   for (const Edge& e : edges) {
@@ -272,7 +263,7 @@ inline Matrix floyd_warshall(vertex_t n, std::span<const Edge> edges) {
 // Johnson's reweighting: w'(u,v) = w(u,v) + p[u] - p[v] >= 0 shifts every u-v walk by
 // p[u] - p[v], so the least (distance, edges) pairs are the same walks.
 // nullopt iff there is a negative cycle.
-inline std::optional<Matrix> johnson(vertex_t n, std::span<const Edge> edges) {
+std::optional<Matrix> johnson(vertex_t n, std::span<const Edge> edges) {
   const auto p = potential(n, edges);
   if (!p) return std::nullopt;
   auto pot = [&](vertex_t v) { return (*p)[static_cast<std::size_t>(v)]; };
@@ -285,4 +276,4 @@ inline std::optional<Matrix> johnson(vertex_t n, std::span<const Edge> edges) {
   return d;
 }
 
-}  // namespace prr::ref
+}  // namespace prr::reference

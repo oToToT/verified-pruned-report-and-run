@@ -1,2 +1,2 @@
-llvm_base/thys
 build/
+thys/llvm_base/thys

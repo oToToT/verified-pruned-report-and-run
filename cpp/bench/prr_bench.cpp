@@ -22,8 +22,8 @@
 #include <vector>
 
 #include "prr/prr.hpp"
-#include "prr/reference.hpp"
 #include "random_graphs.hpp"
+#include "reference.hpp"
 
 namespace {
 
@@ -39,14 +39,6 @@ double time_ms(int reps, const std::function<void()>& f) {
   }
   std::sort(ts.begin(), ts.end());
   return ts[ts.size() / 2];
-}
-
-bool same(const prr::DistanceMatrix& a, const prr::ref::Matrix& b) {
-  if (a.size() != b.size()) return false;
-  for (prr::vertex_t s = 0; s < a.size(); ++s)
-    for (prr::vertex_t t = 0; t < a.size(); ++t)
-      if (a(s, t) != b(s, t)) return false;
-  return true;
 }
 
 [[noreturn]] void usage() {
@@ -73,7 +65,8 @@ int main(int argc, char** argv) {
       usage();
     }
   }
-  if (sizes.empty()) sizes = {{250, 2500}, {500, 5000}, {500, 50000}, {1000, 10000}, {1000, 100000}};
+  if (sizes.empty())
+    sizes = {{250, 2500}, {500, 5000}, {500, 50000}, {1000, 10000}, {1000, 100000}};
 
   std::printf("median of %d runs, milliseconds\n\n", reps);
   std::printf("%6s %8s | %8s %10s %10s %10s | %10s %10s\n", "n", "m", "csr", "apsp", "ref PR&R",
@@ -89,20 +82,22 @@ int main(int argc, char** argv) {
     const auto gs = prr::CsrGraph::from_edges(n, signed_edges);
 
     const double t_apsp = time_ms(reps, [&] { (void)prr::apsp(g); });
-    const double t_ref = time_ms(reps, [&] { (void)prr::ref::pruned_report_and_run(n, edges); });
-    const double t_dij = time_ms(reps, [&] { (void)prr::ref::dijkstra_apsp(n, edges); });
+    const double t_ref =
+        time_ms(reps, [&] { (void)prr::reference::pruned_report_and_run(n, edges); });
+    const double t_dij = time_ms(reps, [&] { (void)prr::reference::dijkstra_apsp(n, edges); });
     const double t_john = time_ms(reps, [&] { (void)prr::johnson(gs); });
-    const double t_rjohn = time_ms(reps, [&] { (void)prr::ref::johnson(n, signed_edges); });
+    const double t_rjohn = time_ms(reps, [&] { (void)prr::reference::johnson(n, signed_edges); });
 
-    const auto dij = prr::ref::dijkstra_apsp(n, edges);
+    const auto dij = prr::reference::dijkstra_apsp(n, edges);
     const auto j = prr::johnson(gs);
-    const auto rj = prr::ref::johnson(n, signed_edges);
-    const bool agree = same(prr::apsp(g), dij) && prr::ref::pruned_report_and_run(n, edges) == dij &&
-                       j && rj && same(*j, *rj);
+    const auto rj = prr::reference::johnson(n, signed_edges);
+    const bool agree = prr::reference::agrees(prr::apsp(g), dij) &&
+                       prr::reference::pruned_report_and_run(n, edges) == dij && j && rj &&
+                       prr::reference::agrees(*j, *rj);
     ok = ok && agree;
-    std::printf("%6lld %8lld | %8.2f %10.2f %10.2f %10.2f | %10.2f %10.2f%s\n", static_cast<long long>(n),
-                static_cast<long long>(m), t_csr, t_apsp, t_ref, t_dij, t_john, t_rjohn,
-                agree ? "" : "  MISMATCH");
+    std::printf("%6lld %8lld | %8.2f %10.2f %10.2f %10.2f | %10.2f %10.2f%s\n",
+                static_cast<long long>(n), static_cast<long long>(m), t_csr, t_apsp, t_ref, t_dij,
+                t_john, t_rjohn, agree ? "" : "  MISMATCH");
     std::fflush(stdout);
   }
   return ok ? 0 : 1;

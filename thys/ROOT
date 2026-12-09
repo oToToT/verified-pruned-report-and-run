@@ -1,23 +1,24 @@
 chapter PRR
 
-(* The memory layout of the implementation (the nat/int64 instance). *)
-session PRR_Math = PRR_LLVM_Base +
+(* The memory layout of the implementation: one array of 64-bit words, the
+   abstraction to the generic state and its well-formedness. *)
+session PRR_Memory in "impl/memory" = PRR_LLVM_Base +
   options [document = false]
   sessions
     PRR_Generic
   theories
-    PRR_State
+    PRR_Memory
 
 (* Implementation infrastructure: cost bundle, memory access, linked structures,
    and the wrappers that read and write the abstract state. *)
-session PRR_Impl_Base in "impl/base" = PRR_Math +
+session PRR_Impl_Base in "impl/base" = PRR_Memory +
   options [document = false, timeout = 0]
   theories
     PRR_Impl_Base
     PRR_Impl_Steps
 
 (* The verified LLVM implementation: the program and the specification of each phase. *)
-session PRR_Core in "impl" = PRR_Impl_Base +
+session PRR_Core in "impl/core" = PRR_Impl_Base +
   options [document = false, timeout = 0]
   theories
     PRR_Impl
@@ -25,14 +26,15 @@ session PRR_Core in "impl" = PRR_Impl_Base +
     PRR_Loops
     PRR_Rounds
 
-(* The complete program, the LLVM export to code/prr.ll and the final Hoare triple. *)
+(* The complete PR&R program and its final Hoare triple. *)
 session PRR in "impl/main" = PRR_Core +
   options [document = false, timeout = 0]
   theories
     PRR_Main
 
-(* Johnson's reweighting: Bellman-Ford on signed weights, then PR&R. Exports both
-   functions to code/prr.ll and proves the final Hoare triple of prr_johnson. *)
+(* Johnson's reweighting: Bellman-Ford on signed weights, then PR&R. Proves the final
+   Hoare triple of prr_johnson and exports both functions to build/generated/prr.ll
+   (with the C header prr.h). *)
 session PRR_Johnson in "impl/johnson" = PRR +
   options [document = false, timeout = 0]
   sessions

@@ -1,4 +1,4 @@
-// C++20 binding for the verified LLVM code in code/prr.ll.
+// C++20 binding for the verified LLVM code (build/generated/prr.ll, made by `make proof`).
 //
 // The two exported functions are proved correct in Isabelle/LLVM with Time:
 //
