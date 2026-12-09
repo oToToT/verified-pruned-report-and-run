@@ -12,6 +12,14 @@
 //   Floyd-W.    reference: Floyd-Warshall, O(n^3)
 // All results are compared with each other. The verified apsp uses about 13 n^2 words
 // of memory, so n = 4000 already needs 1.7 GB.
+//
+//   prr_bench --variants [--reps R] [N:M ...]
+//
+// compares PR&R with its variations from Section 6 of arXiv:2612.10885 (Bulldoze,
+// Double-Pruned, Bull+DP) on the graphs of its Section 7: R random simple digraphs
+// G(N, M) with weights uniform in 1 ..= 10^9. For each implementation it prints the
+// median time and the mean numbers of distance comparisons and additions divided by N^2,
+// counted as in Section 7.
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -19,6 +27,9 @@
 #include <cstdlib>
 #include <functional>
 #include <iostream>
+#include <optional>
+#include <span>
+#include <utility>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -28,6 +39,9 @@
 #include "reference/dijkstra.hpp"
 #include "reference/floyd_warshall.hpp"
 #include "reference/matrix.hpp"
+#include "reference/prr_bulldoze.hpp"
+#include "reference/prr_bulldoze_double_pruned.hpp"
+#include "reference/prr_double_pruned.hpp"
 #include "reference/pruned_report_and_run.hpp"
 
 namespace {
@@ -47,18 +61,89 @@ double time_ms(int reps, const std::function<void()>& f) {
 }
 
 [[noreturn]] void usage() {
-  std::cerr << "usage: prr_bench [--reps R] [N:M ...]\n";
+  std::cerr << "usage: prr_bench [--variants] [--reps R] [N:M ...]\n";
   std::exit(2);
+}
+
+// The variants table: one row per implementation and size.
+int variants(int reps, std::vector<std::pair<prr::vertex_t, std::int64_t>> sizes) {
+  using prr::reference::OperationCounts;
+  using Variant = std::optional<prr::reference::Matrix> (*)(prr::vertex_t, std::span<const prr::Edge>,
+                                                            OperationCounts*);
+  const std::vector<std::pair<const char*, Variant>> impls{
+      {"PR&R", &prr::reference::pruned_report_and_run},
+      {"Bulldoze", &prr::reference::prr_bulldoze},
+      {"D-Pruned", &prr::reference::prr_double_pruned},
+      {"Bull+DP", &prr::reference::prr_bulldoze_double_pruned}};
+  if (sizes.empty())
+    for (const prr::vertex_t n : {1024, 2048})
+      for (const std::int64_t twice_rho : {3, 4, 8, 16}) sizes.emplace_back(n, n * twice_rho / 2);
+
+  std::printf("%d graphs per size; median time, mean operations / n^2\n\n", reps);
+  std::printf("%6s %8s %5s | %-9s %10s %12s %12s\n", "n", "m", "rho", "algorithm", "time (ms)",
+              "comparisons", "additions");
+  bool ok = true;
+  for (const auto& [n, m] : sizes) {
+    std::vector<std::vector<prr::Edge>> graphs;
+    for (int i = 0; i < reps; ++i)
+      graphs.push_back(prr::testing::random_simple_edges(
+          n, m, 1, 1000000000, static_cast<std::uint64_t>(n * 7919 + m * 31 + i)));
+    const double n2 = static_cast<double>(n) * static_cast<double>(n);
+    auto row = [&](const char* name, double ms, double cmp, double add) {
+      std::printf("%6lld %8lld %5.1f | %-9s %10.1f %12.3f %12.3f\n", static_cast<long long>(n),
+                  static_cast<long long>(m), static_cast<double>(m) / static_cast<double>(n), name, ms,
+                  cmp, add);
+    };
+    {  // the verified code, for comparison (no operation counts)
+      std::vector<double> ts;
+      for (const auto& g : graphs) {
+        const auto start = Clock::now();
+        (void)prr::apsp(prr::CsrGraph::from_edges(n, g));
+        ts.push_back(std::chrono::duration<double, std::milli>(Clock::now() - start).count());
+      }
+      std::sort(ts.begin(), ts.end());
+      std::printf("%6lld %8lld %5.1f | %-9s %10.1f %12s %12s\n", static_cast<long long>(n),
+                  static_cast<long long>(m), static_cast<double>(m) / static_cast<double>(n),
+                  "verified", ts[ts.size() / 2], "-", "-");
+    }
+    std::vector<std::optional<prr::reference::Matrix>> expected;
+    for (const auto& [name, impl] : impls) {
+      std::vector<double> ts;
+      OperationCounts total;
+      for (std::size_t i = 0; i < graphs.size(); ++i) {
+        OperationCounts c;
+        const auto start = Clock::now();
+        auto r = impl(n, graphs[i], &c);
+        ts.push_back(std::chrono::duration<double, std::milli>(Clock::now() - start).count());
+        total.comparisons += c.comparisons;
+        total.additions += c.additions;
+        if (expected.size() <= i)
+          expected.push_back(std::move(r));
+        else
+          ok = ok && r == expected[i];
+      }
+      std::sort(ts.begin(), ts.end());
+      const double k = static_cast<double>(graphs.size()) * n2;
+      row(name, ts[ts.size() / 2], static_cast<double>(total.comparisons) / k,
+          static_cast<double>(total.additions) / k);
+      std::fflush(stdout);
+    }
+  }
+  if (!ok) std::printf("MISMATCH between the variants\n");
+  return ok ? 0 : 1;
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
   int reps = 3;
+  bool variant_mode = false;
   std::vector<std::pair<prr::vertex_t, std::int64_t>> sizes;
   for (int i = 1; i < argc; ++i) {
     const std::string_view arg = argv[i];
-    if (arg == "--reps") {
+    if (arg == "--variants") {
+      variant_mode = true;
+    } else if (arg == "--reps") {
       if (++i == argc) usage();
       reps = std::atoi(argv[i]);
       if (reps < 1) usage();
@@ -70,6 +155,7 @@ int main(int argc, char** argv) {
       usage();
     }
   }
+  if (variant_mode) return variants(reps, sizes);
   if (sizes.empty())
     sizes = {{250, 2500}, {500, 5000}, {500, 50000}, {1000, 10000}, {1000, 100000}};
 

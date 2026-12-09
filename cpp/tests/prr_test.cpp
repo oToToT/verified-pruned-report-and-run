@@ -12,6 +12,7 @@
 #include <iostream>
 #include <limits>
 #include <optional>
+#include <span>
 #include <type_traits>
 #include <vector>
 
@@ -20,6 +21,9 @@
 #include "reference/dijkstra.hpp"
 #include "reference/floyd_warshall.hpp"
 #include "reference/matrix.hpp"
+#include "reference/prr_bulldoze.hpp"
+#include "reference/prr_bulldoze_double_pruned.hpp"
+#include "reference/prr_double_pruned.hpp"
 #include "reference/pruned_report_and_run.hpp"
 
 namespace {
@@ -181,6 +185,37 @@ void test_preconditions() {
   }
 }
 
+// Every PR&R variant (reference PR&R, Bulldoze, Double-Pruned, Bull+DP) agrees with the
+// verified code, including on whether there is a negative cycle.
+void check_variants(vertex_t n, const std::vector<Edge>& edges) {
+  using Variant = std::optional<prr::reference::Matrix> (*)(vertex_t, std::span<const Edge>,
+                                                            prr::reference::OperationCounts*);
+  const auto d = apsp(n, edges);
+  for (const Variant variant :
+       {Variant{&prr::reference::pruned_report_and_run}, Variant{&prr::reference::prr_bulldoze},
+        Variant{&prr::reference::prr_double_pruned},
+        Variant{&prr::reference::prr_bulldoze_double_pruned}}) {
+    const auto r = variant(n, edges, nullptr);
+    CHECK(d.has_value() == r.has_value());
+    if (d && r) CHECK(prr::reference::agrees(*d, *r));
+  }
+}
+
+// Small dense graphs with weights in 0 ..= 2: many equal distance pairs, so the
+// tie-breaking of every variant is exercised.
+void test_variants_with_ties() {
+  int graphs = 0;
+  for (vertex_t n = 1; n <= 12; ++n)
+    for (std::uint64_t seed = 1; seed <= 40; ++seed) {
+      const std::int64_t m = static_cast<std::int64_t>(seed % 4 + 1) * n * n / 2;
+      const auto edges = prr::testing::random_edges(n, m, 0, 2, seed * 7919 + static_cast<std::uint64_t>(n));
+      check_variants(n, edges);
+      CHECK(prr::reference::agrees(distances(n, edges), prr::reference::floyd_warshall(n, edges)));
+      ++graphs;
+    }
+  std::cout << "variants with ties: " << graphs << " graphs\n";
+}
+
 void test_random() {
   struct Case {
     vertex_t n;
@@ -204,6 +239,7 @@ void test_random() {
         CHECK(prr::reference::agrees(d, dij));
         CHECK(prr::reference::pruned_report_and_run(n, edges) == dij);
         if (small) CHECK(prr::reference::floyd_warshall(n, edges) == dij);
+        check_variants(n, edges);
         ++graphs;
       }
 
@@ -214,6 +250,7 @@ void test_random() {
         const auto r = prr::reference::pruned_report_and_run(n, edges);
         CHECK(d && r && prr::reference::agrees(*d, *r));
         if (small && d) CHECK(prr::reference::agrees(*d, prr::reference::floyd_warshall(n, edges)));
+        check_variants(n, edges);
         ++graphs;
       }
 
@@ -230,6 +267,7 @@ void test_random() {
             CHECK(prr::reference::agrees(*d, *prr::reference::pruned_report_and_run(n, edges)));
             if (small) CHECK(prr::reference::agrees(*d, prr::reference::floyd_warshall(n, edges)));
           }
+          check_variants(n, edges);
           ++graphs;
         }
       }
@@ -245,6 +283,7 @@ int main() {
   test_small_graphs();
   test_preconditions();
   test_random();
+  test_variants_with_ties();
   std::cout << checks - failures << " of " << checks << " checks passed\n";
   return failures == 0 ? 0 : 1;
 }

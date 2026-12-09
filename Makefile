@@ -8,6 +8,9 @@
 #   make test       the standalone tests (edge cases, preconditions, random graphs
 #                   compared with the reference implementations in cpp/testing)
 #   make bench      time the verified code against the references
+#   make bench-variants
+#                   PR&R against its variations from Section 6 of the paper (time and
+#                   operation counts)
 #   make clean      remove the compiled C++ (keeps the generated LLVM code)
 #   make distclean  remove all of build/
 #
@@ -34,7 +37,7 @@ THEORIES := $(shell find thys -name '*.thy' -o -name ROOT -o -name ROOTS)
 LIB      := $(B)/prr_llvm.o $(OBJ)/src/prr.o
 TESTING  := $(patsubst cpp/%.cpp,$(OBJ)/%.o,$(wildcard cpp/testing/*.cpp cpp/testing/reference/*.cpp))
 
-.PHONY: all proof generic build run test bench clean distclean
+.PHONY: all proof generic build run test bench bench-variants clean distclean
 
 all: test run
 
@@ -93,6 +96,9 @@ test: $(B)/prr_test
 
 bench: $(B)/prr_bench
 	./$(B)/prr_bench $(BENCH_ARGS)
+
+bench-variants: $(B)/prr_bench
+	./$(B)/prr_bench --variants $(BENCH_ARGS)
 
 clean:
 	rm -rf $(OBJ) $(B)/prr_llvm.o $(B)/prr $(B)/prr_test $(B)/prr_bench

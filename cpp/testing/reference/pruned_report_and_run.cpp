@@ -1,169 +1,33 @@
 #include "reference/pruned_report_and_run.hpp"
 
-#include <cstddef>
-#include <cstdint>
-#include <optional>
-#include <stdexcept>
-#include <tuple>
-#include <vector>
-
-#include "reference/adjacency.hpp"
-#include "reference/bellman_ford.hpp"
-
 namespace prr::reference {
+
+namespace detail {
+
+// for r = 1, ..., n - 1: Report(), then Run: every source settles the top of its stack.
+void report_and_run_rounds(PrrEngine& engine) {
+  for (std::int64_t round = 1; round < engine.size(); ++round) {
+    engine.report();
+    for (std::int64_t s = 0; s < engine.size(); ++s) engine.settle_top(s);
+  }
+}
+
+}  // namespace detail
+
 namespace {
 
-// Pruned Report-and-Run for non-negative weights, O(n(n+m)) time and O(n^2 + m) space.
-// The state is the one of the paper (record prr_state in thys/generic/PRR_Abstract.thy):
-//   D[s][t], P[s][t], S[s][t]  tentative distance pair, predecessor and first vertex after s
-//   settled[s][t], L[s]        settled flags and the settled vertices of s in order
-//   H[s]                       deletable stack of (key, vertex), keys decreasing towards the top
-//   C[x][u]                    the sources s with x settled from s and S[s][x] = u
-//   ptr[e]                     per edge (s, u): how far into L[u] Initial Report has looked
-Matrix pruned_report_and_run_non_negative(vertex_t n, std::span<const Edge> edges) {
-  for (const Edge& e : edges)
-    if (e.weight < 0) throw std::invalid_argument("negative weight");
-  const Adjacency adj(n, edges);
-  const auto N = static_cast<std::size_t>(n);
-  constexpr std::int64_t kNone = -1;
-
-  // D[s][t] = (dist, hops); hops = kNone is infinity.
-  std::vector<weight_t> dist(N * N, 0);
-  std::vector<std::int64_t> hops(N * N, kNone), pred(N * N, kNone), first(N * N, kNone);
-  std::vector<char> settled(N * N, 0);
-  std::vector<std::int64_t> order(N * N);  // L[s] = order[s*N ..< s*N + order_len[s]]
-  std::vector<std::size_t> order_len(N, 0);
-  // H[s]: doubly linked list, top first; the key of t is (key_dist, key_hops, t).
-  std::vector<std::int64_t> h_top(N, kNone), h_below(N * N, kNone), h_above(N * N, kNone);
-  std::vector<char> in_h(N * N, 0);
-  std::vector<weight_t> key_dist(N * N, 0);
-  std::vector<std::int64_t> key_hops(N * N, 0);
-  // C[x][u]: singly linked list of the entries x*N + s, head c_head[x*N + u].
-  std::vector<std::int64_t> c_head(N * N, kNone), c_next(N * N, kNone);
-  std::vector<std::size_t> ptr(adj.edges.size(), 0);
-  std::vector<std::int64_t> queue;  // Q
-  std::vector<char> in_q(N, 0);
-
-  auto at = [N](std::int64_t s, std::int64_t v) {
-    return static_cast<std::size_t>(s) * N + static_cast<std::size_t>(v);
-  };
-
-  auto h_remove = [&](std::int64_t s, std::int64_t v) {
-    const std::int64_t a = h_above[at(s, v)], b = h_below[at(s, v)];
-    if (a == kNone)
-      h_top[s] = b;
-    else
-      h_below[at(s, a)] = b;
-    if (b != kNone) h_above[at(s, b)] = a;
-    in_h[at(s, v)] = 0;
-  };
-  auto h_push = [&](std::int64_t s, std::int64_t v) {
-    const std::int64_t b = h_top[s];
-    h_below[at(s, v)] = b;
-    h_above[at(s, v)] = kNone;
-    if (b != kNone) h_above[at(s, b)] = v;
-    h_top[s] = v;
-    in_h[at(s, v)] = 1;
-    key_dist[at(s, v)] = dist[at(s, v)];
-    key_hops[at(s, v)] = hops[at(s, v)];
-  };
-
-  auto relax = [&](std::int64_t s, std::int64_t x, std::int64_t t, weight_t w) {
-    if (settled[at(s, t)]) return;
-    const auto cand = std::tuple(dist[at(s, x)] + w, hops[at(s, x)] + 1, x);
-    if (hops[at(s, t)] == kNone ||
-        cand < std::tuple(dist[at(s, t)], hops[at(s, t)], pred[at(s, t)])) {
-      dist[at(s, t)] = std::get<0>(cand);
-      hops[at(s, t)] = std::get<1>(cand);
-      pred[at(s, t)] = x;
-      first[at(s, t)] = s == x ? t : first[at(s, x)];
-    }
-  };
-
-  auto settle = [&](std::int64_t s, std::int64_t x) {
-    settled[at(s, x)] = 1;
-    order[at(s, static_cast<std::int64_t>(order_len[s]++))] = x;
-    if (s != x) {
-      const std::size_t list = at(x, first[at(s, x)]);
-      c_next[at(x, s)] = c_head[list];
-      c_head[list] = static_cast<std::int64_t>(at(x, s));
-    }
-    for (const Edge& e : adj.out(static_cast<std::size_t>(x))) relax(s, x, e.to, e.weight);
-    while (h_top[s] != kNone && settled[at(s, h_top[s])]) h_remove(s, h_top[s]);
-  };
-
-  auto offer = [&](std::int64_t s, std::int64_t t) {
-    if (settled[at(s, t)] || hops[at(s, t)] == kNone) return;
-    const std::int64_t top = h_top[s];
-    if (top != kNone && !(std::tuple(dist[at(s, t)], hops[at(s, t)], t) <
-                          std::tuple(key_dist[at(s, top)], key_hops[at(s, top)], top)))
-      return;
-    if (in_h[at(s, t)]) h_remove(s, t);
-    h_push(s, t);
-    if (!in_q[s]) {
-      in_q[s] = 1;
-      queue.push_back(s);
-    }
-  };
-
-  for (std::int64_t s = 0; s < n; ++s) {
-    dist[at(s, s)] = 0;
-    hops[at(s, s)] = 0;
-    settle(s, s);
-  }
-  for (std::int64_t round = 1; round < n; ++round) {
-    // Initial Report.
-    for (std::int64_t s = 0; s < n; ++s) {
-      for (std::size_t e = adj.start[s]; e < adj.start[s + 1]; ++e) {
-        const std::int64_t u = adj.edges[e].to;
-        while (ptr[e] < order_len[u] &&
-               settled[at(s, order[at(u, static_cast<std::int64_t>(ptr[e]))])])
-          ++ptr[e];
-        if (ptr[e] < order_len[u])
-          offer(s, order[at(u, static_cast<std::int64_t>(ptr[e]))]);
-        else if (h_top[u] != kNone)
-          offer(s, h_top[u]);
-      }
-    }
-    // Additional Report.
-    while (!queue.empty()) {
-      const std::int64_t u = queue.back();
-      queue.pop_back();
-      in_q[u] = 0;
-      const std::int64_t t = h_top[u];
-      if (t == kNone) continue;
-      const std::int64_t x = pred[at(u, t)];
-      for (std::int64_t c = c_head[at(x, u)]; c != kNone; c = c_next[static_cast<std::size_t>(c)])
-        offer(c - x * n, t);
-    }
-    // Run.
-    for (std::int64_t s = 0; s < n; ++s)
-      if (h_top[s] != kNone) settle(s, h_top[s]);
-  }
-
-  Matrix result(n);
-  for (std::int64_t s = 0; s < n; ++s)
-    for (std::int64_t t = 0; t < n; ++t)
-      if (hops[at(s, t)] != kNone) result(s, t) = DistancePair{dist[at(s, t)], hops[at(s, t)]};
-  return result;
+Matrix non_negative(vertex_t n, std::span<const Edge> edges, OperationCounts* counts) {
+  detail::PrrEngine engine(n, edges, detail::PrrEngine::Mode::kEager, counts);
+  engine.settle_sources();
+  detail::report_and_run_rounds(engine);
+  return engine.result();
 }
 
 }  // namespace
 
-// Signed weights: Johnson's reweighting w'(u,v) = w(u,v) + p[u] - p[v] >= 0 with a
-// Bellman-Ford potential p shifts every u-v walk by p[u] - p[v], so the least
-// (distance, edges) pairs are the same walks.
-std::optional<Matrix> pruned_report_and_run(vertex_t n, std::span<const Edge> edges) {
-  const auto p = potential(n, edges);
-  if (!p) return std::nullopt;
-  auto pot = [&](vertex_t v) { return (*p)[static_cast<std::size_t>(v)]; };
-  std::vector<Edge> reweighted(edges.begin(), edges.end());
-  for (Edge& e : reweighted) e.weight += pot(e.from) - pot(e.to);
-  Matrix d = pruned_report_and_run_non_negative(n, reweighted);
-  for (vertex_t s = 0; s < n; ++s)
-    for (vertex_t t = 0; t < n; ++t)
-      if (d(s, t)) d(s, t)->distance += pot(t) - pot(s);
-  return d;
+std::optional<Matrix> pruned_report_and_run(vertex_t n, std::span<const Edge> edges,
+                                            OperationCounts* counts) {
+  return detail::with_reweighting(n, edges, &non_negative, counts);
 }
 
 }  // namespace prr::reference

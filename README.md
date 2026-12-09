@@ -77,6 +77,7 @@ make build                                     # compile the generated code, bin
 make run                                       # the CLI on the examples
 make test                                      # the standalone tests
 make bench                                     # the benchmark (BENCH_ARGS="--reps 5 2000:20000" for other sizes)
+make bench-variants                            # PR&R against its Section 6 variations: time and operation counts
 make clean                                     # remove the compiled C++ (keeps the generated code)
 ```
 
@@ -132,7 +133,8 @@ algorithm per file (`.hpp` and `.cpp`), all returning a `Matrix` of distance pai
 
 All three work on (distance, number of edges) pairs, as the verified code does. Two helpers support them:
 `bellman_ford` computes the potential (the tests also use it to decide whether a graph has a negative
-cycle), and `adjacency` groups the edges by source for PR&R and Dijkstra.
+cycle), and `adjacency` groups the edges by source for PR&R and Dijkstra. The variations of PR&R from
+Section 6 of the paper are references too; see [Variations of PR&R](#variations-of-prr-section-6).
 
 `cpp/tests/prr_test.cpp` is a standalone test program with no framework. It covers:
 
@@ -142,10 +144,12 @@ cycle), and `adjacency` groups the edges by source for PR&R and Dijkstra.
   and mixed weights.
 * A dense graph of heavy negative weights, on which Bellman–Ford would leave the 64-bit range without
   stopping at the floor (see [Signed weights](#signed-weights)).
-* 432 random graphs. These include non-negative weights with many ties, signed weights shifted by a
+* 912 random graphs, on each of which every variation of PR&R must agree with the verified code as well.
+  432 of them are these: These include non-negative weights with many ties, signed weights shifted by a
   random potential, and arbitrary small signed weights where negative cycles are common. On each graph the
   verified code must agree with every reference that accepts its weights, and must report a negative cycle
-  exactly when there is one.
+  exactly when there is one. The other 480 are small dense graphs with weights in `0..2`, where many
+  distance pairs tie, to exercise the tie-breaking of the variations.
 
 The test also passes under ASan/UBSan and valgrind.
 
@@ -177,6 +181,60 @@ Dijkstra's heap holds few entries and stays in cache. PR&R works on several `n �
 layout uses `13n²` words, which is 104 MB at `n = 1000`, and its accesses jump between rows. The guarantee
 here is the operation count, not the wall-clock time on a particular machine.
 
+## Variations of PR&R (Section 6)
+
+Section 6 of the paper describes variations that keep the `O(n(n+m))` bound but improve the constant. All
+three full-APSP ones are implemented as unverified references next to `pruned_report_and_run`, sharing its
+state and primitives (`cpp/testing/reference/prr_engine.hpp`), with one file per algorithm:
+
+| File | Variation | What changes |
+|---|---|---|
+| `prr_bulldoze` | Bulldoze (6.2) | Each source settles vertices for as long as the next one can be read off the settled lists `L` of its out-neighbours, without Report. Report then runs only for the sources with the fewest settled vertices. |
+| `prr_double_pruned` | Double-Pruned (6.3) | Settle relaxes no edges. Report relaxes only the edges it reports (`Try`, with a per-edge cache), and the stack keys include the predecessor. |
+| `prr_bulldoze_double_pruned` | Bull+DP (end of 6.3) | Both: the phases of Bulldoze, with the deferred relaxations of Double-Pruned. |
+
+Like the reference PR&R, each takes signed weights through Bellman–Ford and Johnson's reweighting.
+`make bench-variants` times them on the graphs of the paper's Section 7: random simple digraphs
+`G(n, ρn)` with weights uniform in `1..10^9`. It also counts their operations as that section does:
+comparisons of two finite distances, and additions of a distance and an edge weight. A lexicographic key
+comparison costs one distance comparison if the first distance is smaller, and two otherwise. Median time
+of 4 graphs, at `n = 2048`, on one core of the build container:
+
+|   ρ | verified PR&R (ms) | PR&R (ms) | Bulldoze (ms) | Double-Pruned (ms) | Bull+DP (ms) |
+|----:|-------------------:|----------:|--------------:|-------------------:|-------------:|
+| 1.5 |                824 |       884 |           491 |               1021 |          505 |
+|   2 |               1554 |      1559 |           779 |               1860 |          808 |
+|   4 |               3127 |      3645 |          1555 |               4693 |         1427 |
+|   8 |               4716 |      4457 |          1725 |               5528 |         1933 |
+
+Mean operations per `n²` on the same graphs. The paper's Tables 1 and 2 (`n = 2048`, averaged over 16
+graphs) are in parentheses:
+
+|   ρ | PR&R comparisons | Bulldoze comparisons | Double-Pruned comparisons | Bull+DP comparisons | PR&R and Bulldoze additions | Double-Pruned additions | Bull+DP additions |
+|----:|-----------------:|---------------------:|--------------------------:|--------------------:|----------------------------:|------------------------:|------------------:|
+| 1.5 |   0.925 (0.891) |        0.334 (0.327) |             1.317 (1.273) |       0.302 (0.301) |               0.378 (0.365) |           0.571 (0.552) |     0.358 (0.348) |
+|   2 |   2.423 (2.439) |        1.293 (1.281) |             2.906 (2.935) |       1.092 (1.082) |               0.754 (0.758) |           0.978 (0.987) |     0.634 (0.637) |
+|   4 |   9.238 (9.223) |        6.630 (6.697) |             8.632 (8.611) |       4.971 (5.037) |               1.968 (1.968) |           1.536 (1.532) |     0.984 (0.984) |
+|   8 | 21.207 (21.197) |      17.995 (17.702) |           17.239 (17.233) |     12.912 (12.621) |               3.992 (3.989) |           1.653 (1.654) |     1.056 (1.056) |
+
+The counts agree with the paper's to within a few percent, so the implementations follow the paper.
+What the times show:
+
+* **Bulldoze is the one that pays off: 1.8–2.6× faster than PR&R.** It does the same additions and
+  somewhat fewer comparisons, so the gain presumably comes from elsewhere. Settlements in the Bulldoze Phase
+  skip Report, which saves the per-round scans over all sources and their out-edges (Initial Report, the
+  Run loop).
+* **Double-Pruned is 15–30% slower than PR&R**, even where it does fewer operations (`ρ ≥ 4`). The
+  relaxations it saves are cheap sequential scans of an out-edge list. In exchange, every report pays for
+  `Try`: a lookup of `P[u, t]` and of the edge behind it, the cache check, and a wider stack key.
+* **Bull+DP does the fewest operations, but it is not faster than Bulldoze.** It is faster only at
+  `ρ = 4`, so the operation count, which the paper optimises, is not what decides the wall-clock time here.
+
+The verified code implements plain PR&R, and its time is that of the reference PR&R. A verified Bulldoze
+would be the variation worth proving next. It changes only the order in which vertices are settled, so the
+paper's once-only argument for the running time still applies, but the invariants of the state machine in `PRR_Abstract.thy` would need
+a new case for settling without Report.
+
 ## Repository layout
 
 ```
@@ -192,7 +250,8 @@ cpp/
   include/prr/prr.hpp     the C++20 binding (public header)
   src/prr.cpp             its implementation, and the runtime functions the generated code calls
   tools/prr_cli.cpp       the command-line tool build/prr
-  testing/reference/      unverified reference implementations, one algorithm per file
+  testing/reference/      unverified reference implementations, one algorithm per file, including the
+                          Section 6 variations of PR&R and their shared engine (prr_engine)
   testing/                random graphs, for the tests and the benchmark
   tests/prr_test.cpp      the standalone tests
   bench/prr_bench.cpp     the benchmark
