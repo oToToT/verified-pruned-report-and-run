@@ -41,3 +41,13 @@ session PRR_APSP in "impl/apsp" = PRR +
     PRR_Generic
   theories
     PRR_APSP
+
+(* The LLVM implementations of the Section 6 variations of PR&R, and the export of all
+   functions to build/generated/prr.ll (with the C header prr.h). *)
+session PRR_Variants_Impl in "impl/variants" = PRR_APSP +
+  options [document = false, timeout = 0]
+  sessions
+    PRR_Generic
+    PRR_Variants
+  theories
+    PRR_Bulldoze_Impl

@@ -1933,8 +1933,10 @@ qed
 
 subsection \<open>Initial Report\<close>
 
-lemma initial_report_edge_Phi:
-  assumes I: "inv_report k j st" and j: "j < m"
+text \<open>Stated with only the invariants it needs, so that the variations can use it.\<close>
+lemma initial_report_edge_Phi':
+  assumes H: "inv_stack st (fst (es!j))" and P: "inv_edge_pointer st" and lenu: "length (settled_order st (snd (es!j))) \<le> n"
+    and j: "j < m"
   defines "p0 \<equiv> edge_pointer st j" and "p \<equiv> skip_settled st (fst (es!j)) (snd (es!j)) (edge_pointer st j)"
   shows "Phi_pointer (initial_report_edge j st) + (p - p0) = Phi_pointer st"
     "Phi_scan (initial_report_edge j st) \<le> Phi_scan st"
@@ -1945,18 +1947,10 @@ proof -
   define s where "s = fst (es!j)"
   define u where "u = snd (es!j)"
   have sn: "s < n" and un: "u < n" using es_nth_V[OF j] by (auto simp: s_def u_def)
-  have Lall: "\<And>y. y < n \<Longrightarrow> inv_settled_order k st y" and Hall: "\<And>y. y < n \<Longrightarrow> inv_stack st y"
-    using I by (auto simp: inv_report_def)
-  have P0: "p0 \<le> length (settled_order st u)" using I j by (auto simp: inv_report_def inv_edge_pointer_def p0_def u_def)
+  have P0: "p0 \<le> length (settled_order st u)" using P j by (auto simp: inv_edge_pointer_def p0_def u_def)
   note SK = skip_settled_props[OF P0, of s, folded p0_def]
   have pp: "p = skip_settled st s u p0" by (simp add: p_def p0_def s_def u_def)
-  have lenu: "length (settled_order st u) \<le> n"
-  proof -
-    have "length (settled_order st u) = card (set (settled_order st u))" using inv_settled_order_card[OF Lall[OF un]] by simp
-    also have "\<dots> \<le> card {..<n}"
-      by (rule card_mono) (use L_V[OF Lall[OF un] un] in auto)
-    finally show ?thesis by simp
-  qed
+  have lenu: "length (settled_order st u) \<le> n" using lenu by (simp add: u_def)
   show "p0 \<le> p" "p \<le> n" using SK(1,2) lenu pp by auto
   define st1 where "st1 = st\<lparr>edge_pointer := (edge_pointer st)(j := p)\<rparr>"
   have res: "initial_report_edge j st = (if p < length (settled_order st u) then offer s (settled_order st u ! p) st1
@@ -1966,7 +1960,7 @@ proof -
   show "Phi_pointer (initial_report_edge j st) + (p - p0) = Phi_pointer st"
     unfolding Phi_pointer_def ptr
     by (rule sum_lessThan_point_eq[OF j]) (use SK(1,2) lenu pp p0_def in auto)
-  have H1: "inv_stack st1 s" using Hall[OF sn] by (simp add: st1_def inv_stack_def)
+  have H1: "inv_stack st1 s" using H by (simp add: st1_def inv_stack_def s_def)
   have sc1: "Phi_scan st1 = Phi_scan st"
     by (simp add: st1_def Phi_scan_def available_def cong: if_cong)
   show "Phi_scan (initial_report_edge j st) \<le> Phi_scan st"
@@ -1976,6 +1970,33 @@ proof -
     unfolding res using Phi_stack_offer[OF sn, of _ st1] h1 by auto
   show "Phi_settle (initial_report_edge j st) = Phi_settle st"
     unfolding res by (simp add: st1_def Phi_settle_def)
+qed
+
+lemma length_settled_order_n: "inv_settled_order k st u \<Longrightarrow> u < n \<Longrightarrow> length (settled_order st u) \<le> n"
+proof -
+  assume L: "inv_settled_order k st u" and un: "u < n"
+  have "length (settled_order st u) = card (set (settled_order st u))" using inv_settled_order_card[OF L] by simp
+  also have "\<dots> \<le> card {..<n}" by (rule card_mono) (use L_V[OF L un] in auto)
+  finally show ?thesis by simp
+qed
+
+lemma initial_report_edge_Phi:
+  assumes I: "inv_report k j st" and j: "j < m"
+  defines "p0 \<equiv> edge_pointer st j" and "p \<equiv> skip_settled st (fst (es!j)) (snd (es!j)) (edge_pointer st j)"
+  shows "Phi_pointer (initial_report_edge j st) + (p - p0) = Phi_pointer st"
+    "Phi_scan (initial_report_edge j st) \<le> Phi_scan st"
+    "Phi_stack (initial_report_edge j st) \<le> Suc (Phi_stack st)"
+    "Phi_settle (initial_report_edge j st) = Phi_settle st"
+    "p0 \<le> p" "p \<le> n"
+proof -
+  have "inv_stack st (fst (es!j))" "inv_edge_pointer st" "length (settled_order st (snd (es!j))) \<le> n"
+    using I es_nth_V[OF j] length_settled_order_n by (auto simp: inv_report_def)
+  then show "Phi_pointer (initial_report_edge j st) + (p - p0) = Phi_pointer st"
+    "Phi_scan (initial_report_edge j st) \<le> Phi_scan st"
+    "Phi_stack (initial_report_edge j st) \<le> Suc (Phi_stack st)"
+    "Phi_settle (initial_report_edge j st) = Phi_settle st"
+    "p0 \<le> p" "p \<le> n"
+    using initial_report_edge_Phi'[OF _ _ _ j] by (simp_all add: p0_def p_def)
 qed
 
 subsection \<open>Additional Report\<close>

@@ -1010,9 +1010,12 @@ definition bulldoze_source :: "((nat \<Rightarrow> bool) \<Rightarrow> nat \<Rig
   "bulldoze_source step fin s S = (case while (\<lambda>(S, r). r = Settled) (\<lambda>(S, r). step fin s S) (S, Settled) of
      (S', r) \<Rightarrow> (S', r = Finished))"
 
+definition phase_step :: "((nat \<Rightarrow> bool) \<Rightarrow> nat \<Rightarrow> 's \<Rightarrow> 's \<times> bulldoze_result) \<Rightarrow> nat \<Rightarrow> 's \<times> (nat \<Rightarrow> bool) \<Rightarrow> 's \<times> (nat \<Rightarrow> bool)" where
+  "phase_step step s X = (case X of (S, fin) \<Rightarrow> if fin s then (S, fin) else
+     (case bulldoze_source step fin s S of (S', f) \<Rightarrow> (S', fin(s := f))))"
+
 definition bulldoze_phase :: "((nat \<Rightarrow> bool) \<Rightarrow> nat \<Rightarrow> 's \<Rightarrow> 's \<times> bulldoze_result) \<Rightarrow> 's \<times> (nat \<Rightarrow> bool) \<Rightarrow> 's \<times> (nat \<Rightarrow> bool)" where
-  "bulldoze_phase step X = fold (\<lambda>s (S, fin). if fin s then (S, fin) else
-     (case bulldoze_source step fin s S of (S', f) \<Rightarrow> (S', fin(s := f)))) [0..<n] X"
+  "bulldoze_phase step X = fold (phase_step step) [0..<n] X"
 
 text \<open>The number of vertices the unfinished sources may still settle.\<close>
 definition remaining :: "('s \<Rightarrow> 'w prr_state) \<Rightarrow> 's \<times> (nat \<Rightarrow> bool) \<Rightarrow> nat" where
@@ -1093,44 +1096,64 @@ lemma remaining_upd:
   unfolding remaining_def
   by (rule sum_mono) (use s so len in auto)
 
+lemma phase_step_correct:
+  fixes Y :: "'s \<times> (nat \<Rightarrow> bool)"
+  assumes SP: "step_spec proj I step" and IY: "inv_bulldoze proj I Y" and sn: "s < n"
+  shows "inv_bulldoze proj I (phase_step step s Y)" "remaining proj (phase_step step s Y) \<le> remaining proj Y"
+    "\<And>v. snd Y v \<Longrightarrow> snd (phase_step step s Y) v"
+    "\<And>v. length (settled_order (proj (fst Y)) v) \<le> length (settled_order (proj (fst (phase_step step s Y))) v)"
+proof -
+  obtain S fin where Y: "Y = (S, fin)" by (cases Y)
+  have "inv_bulldoze proj I (phase_step step s Y) \<and> remaining proj (phase_step step s Y) \<le> remaining proj Y
+    \<and> (\<forall>v. snd Y v \<longrightarrow> snd (phase_step step s Y) v)
+    \<and> (\<forall>v. length (settled_order (proj (fst Y)) v) \<le> length (settled_order (proj (fst (phase_step step s Y))) v))"
+  proof (cases "fin s")
+    case True then show ?thesis using IY by (simp add: phase_step_def Y)
+  next
+    case False
+    have I': "I S" "fin_sound fin (proj S)" using IY by (auto simp: inv_bulldoze_def Y)
+    obtain S' f where B: "bulldoze_source step fin s S = (S', f)" "I S'" "fin_sound fin (proj S')"
+      "f \<Longrightarrow> unsettled (proj S') s = {}" "\<And>v. v \<noteq> s \<Longrightarrow> settled_order (proj S') v = settled_order (proj S) v"
+      "length (settled_order (proj S) s) \<le> length (settled_order (proj S') s)"
+      using bulldoze_source_correct[OF SP I' sn] by blast
+    have res: "phase_step step s (S, fin) = (S', fin(s := f))" using False B(1) by (simp add: phase_step_def)
+    have "fin_sound (fin(s := f)) (proj S')" using B(3,4) by (auto simp: fin_sound_def)
+    moreover have "remaining proj (S', fin(s := f)) \<le> remaining proj (S, fin)"
+      by (rule remaining_upd) (use sn False B(5,6) in auto)
+    moreover have "length (settled_order (proj S) v) \<le> length (settled_order (proj S') v)" for v
+      using B(5,6) by (cases "v = s") auto
+    ultimately show ?thesis using B(2) False by (auto simp: res inv_bulldoze_def Y)
+  qed
+  then show "inv_bulldoze proj I (phase_step step s Y)" "remaining proj (phase_step step s Y) \<le> remaining proj Y"
+    "\<And>v. snd Y v \<Longrightarrow> snd (phase_step step s Y) v"
+    "\<And>v. length (settled_order (proj (fst Y)) v) \<le> length (settled_order (proj (fst (phase_step step s Y))) v)" by auto
+qed
+
 lemma bulldoze_phase_correct:
   fixes X :: "'s \<times> (nat \<Rightarrow> bool)"
   assumes SP: "step_spec proj I step" and I: "inv_bulldoze proj I X"
   shows "inv_bulldoze proj I (bulldoze_phase step X)" "remaining proj (bulldoze_phase step X) \<le> remaining proj X"
+    "\<And>v. snd X v \<Longrightarrow> snd (bulldoze_phase step X) v"
+    "\<And>v. length (settled_order (proj (fst X)) v) \<le> length (settled_order (proj (fst (bulldoze_phase step X))) v)"
 proof -
-  define g where "g = (\<lambda>s (S, fin). if fin s then (S, fin) else
-     (case bulldoze_source step fin s S of (S', f) \<Rightarrow> (S', fin(s := f))))"
-  have step: "inv_bulldoze proj I (g s Y) \<and> remaining proj (g s Y) \<le> remaining proj Y"
-    if IY: "inv_bulldoze proj I Y" and sn: "s < n" for s and Y :: "'s \<times> (nat \<Rightarrow> bool)"
-  proof -
-    obtain S fin where Y: "Y = (S, fin)" by (cases Y)
-    show ?thesis
-    proof (cases "fin s")
-      case True then show ?thesis using IY by (simp add: g_def Y)
-    next
-      case False
-      have I': "I S" "fin_sound fin (proj S)" using IY by (auto simp: inv_bulldoze_def Y)
-      obtain S' f where B: "bulldoze_source step fin s S = (S', f)" "I S'" "fin_sound fin (proj S')"
-        "f \<Longrightarrow> unsettled (proj S') s = {}" "\<And>v. v \<noteq> s \<Longrightarrow> settled_order (proj S') v = settled_order (proj S) v"
-        "length (settled_order (proj S) s) \<le> length (settled_order (proj S') s)"
-        using bulldoze_source_correct[OF SP I' sn] by blast
-      have res: "g s (S, fin) = (S', fin(s := f))" using False B(1) by (simp add: g_def)
-      have "fin_sound (fin(s := f)) (proj S')" using B(3,4) by (auto simp: fin_sound_def)
-      moreover have "remaining proj (S', fin(s := f)) \<le> remaining proj (S, fin)"
-        by (rule remaining_upd) (use sn False B(5,6) in auto)
-      ultimately show ?thesis using B(2) False by (auto simp: res inv_bulldoze_def Y)
-    qed
-  qed
-  have "inv_bulldoze proj I (fold g [0..<i] X) \<and> remaining proj (fold g [0..<i] X) \<le> remaining proj X" if "i \<le> n" for i
+  define mono where "mono Y Y' \<longleftrightarrow> (\<forall>v. snd Y v \<longrightarrow> snd Y' v)
+    \<and> (\<forall>v. length (settled_order (proj (fst Y)) v) \<le> length (settled_order (proj (fst Y')) v))" for Y Y' :: "'s \<times> (nat \<Rightarrow> bool)"
+  have "inv_bulldoze proj I (fold (phase_step step) [0..<i] X) \<and> remaining proj (fold (phase_step step) [0..<i] X) \<le> remaining proj X
+    \<and> mono X (fold (phase_step step) [0..<i] X)" if "i \<le> n" for i
     using that
   proof (induction i)
-    case 0 then show ?case using I by simp
+    case 0 then show ?case using I by (simp add: mono_def)
   next
     case (Suc i)
-    then show ?case using step[of "fold g [0..<i] X" i] by (auto intro: order_trans)
+    then have IH: "inv_bulldoze proj I (fold (phase_step step) [0..<i] X)" "remaining proj (fold (phase_step step) [0..<i] X) \<le> remaining proj X"
+      "mono X (fold (phase_step step) [0..<i] X)" and i: "i < n" by auto
+    note PS = phase_step_correct[OF SP IH(1) i]
+    show ?case using IH PS by (auto simp: mono_def intro: order_trans)
   qed
   then show "inv_bulldoze proj I (bulldoze_phase step X)" "remaining proj (bulldoze_phase step X) \<le> remaining proj X"
-    by (simp_all add: bulldoze_phase_def g_def[symmetric])
+    "\<And>v. snd X v \<Longrightarrow> snd (bulldoze_phase step X) v"
+    "\<And>v. length (settled_order (proj (fst X)) v) \<le> length (settled_order (proj (fst (bulldoze_phase step X))) v)"
+    by (simp_all add: bulldoze_phase_def mono_def)
 qed
 
 
@@ -1257,9 +1280,11 @@ qed
 subsection \<open>The Report-and-Run Phase\<close>
 
 text \<open>\<open>A\<close>: the unfinished sources with the fewest settled vertices.\<close>
+definition min_len :: "('s \<Rightarrow> 'w prr_state) \<Rightarrow> 's \<times> (nat \<Rightarrow> bool) \<Rightarrow> nat" where
+  "min_len proj X = Min {length (settled_order (proj (fst X)) v) | v. v < n \<and> \<not> snd X v}"
+
 definition active :: "('s \<Rightarrow> 'w prr_state) \<Rightarrow> 's \<times> (nat \<Rightarrow> bool) \<Rightarrow> nat \<Rightarrow> bool" where
-  "active proj X s \<longleftrightarrow> s < n \<and> \<not> snd X s
-     \<and> length (settled_order (proj (fst X)) s) = Min {length (settled_order (proj (fst X)) v) | v. v < n \<and> \<not> snd X v}"
+  "active proj X s \<longleftrightarrow> s < n \<and> \<not> snd X s \<and> length (settled_order (proj (fst X)) s) = min_len proj X"
 
 text \<open>Run for a source of \<open>A\<close>: settle the top of its stack, or mark it finished if the
   stack is empty.\<close>
@@ -1278,7 +1303,7 @@ proof -
   have "finite ?U" by simp
   moreover have "?U \<noteq> {}" using assms by auto
   ultimately have "Min ?U \<in> ?U" by (rule Min_in)
-  then show ?thesis by (auto simp: active_def)
+  then show ?thesis by (auto simp: active_def min_len_def)
 qed
 
 lemma report_set_active:
@@ -1294,7 +1319,7 @@ next
   have fz: "\<not> snd X z" using F z nez by (auto simp: fin_sound_def)
   have "length (settled_order (proj (fst X)) z) \<in> ?U" using z fz by auto
   then have "Min ?U \<le> length (settled_order (proj (fst X)) z)" by (intro Min_le) auto
-  then show "length (settled_order (proj (fst X)) v) \<le> length (settled_order (proj (fst X)) z)" using Av by (simp add: active_def)
+  then show "length (settled_order (proj (fst X)) v) \<le> length (settled_order (proj (fst X)) z)" using Av by (simp add: active_def min_len_def)
 next
   fix v z assume Av: "active proj X v" and nev: "unsettled (proj (fst X)) v \<noteq> {}" and z: "z < n"
     and nez: "unsettled (proj (fst X)) z \<noteq> {}" and eq: "length (settled_order (proj (fst X)) z) = length (settled_order (proj (fst X)) v)"
@@ -1310,6 +1335,7 @@ lemma fin_sound_mono:
 lemma report_run_phase_correct:
   assumes I: "inv_bulldoze id inv_rows X" and U: "\<exists>s<n. \<not> snd X s"
   shows "inv_bulldoze id inv_rows (report_run_phase X) \<and> remaining id (report_run_phase X) < remaining id X"
+    "v < n \<Longrightarrow> \<not> snd (report_run_phase X) v \<Longrightarrow> min_len id X < length (settled_order (fst (report_run_phase X)) v)"
 proof -
   obtain st fin where X: "X = (st, fin)" by (cases X)
   define A where "A = active id X"
@@ -1424,7 +1450,26 @@ proof -
     using term_le apply simp
     using term_less an by blast
   then have "remaining id (report_run_phase X) < remaining id X" unfolding R by (simp add: X)
-  then show ?thesis using inv by simp
+  then show "inv_bulldoze id inv_rows (report_run_phase X) \<and> remaining id (report_run_phase X) < remaining id X" using inv by simp
+  assume v: "v < n" and nf': "\<not> snd (report_run_phase X) v"
+  then have nf: "\<not> finf v" by (simp add: R)
+  have "min_len id X < length (settled_order stf v)"
+  proof (cases "A v")
+    case True
+    then have "settled_order stf v = settled_order st v @ [next_target st v]" using JF(4)[OF v True] nf by blast
+    moreover have "length (settled_order st v) = min_len id X" using True by (simp add: A_def active_def X)
+    ultimately show ?thesis by simp
+  next
+    case False
+    have sr: "same_row st' stf v" "finf v = fin v" using JF(3)[OF False] by auto
+    then have len: "length (settled_order stf v) = length (settled_order st v)" using RF(1) by (simp add: same_row_def)
+    have fv: "\<not> fin v" using sr(2) nf by simp
+    have fin_set: "finite {length (settled_order st v) | v. v < n \<and> \<not> fin v}" by simp
+    have "min_len id X \<le> length (settled_order st v)" unfolding min_len_def X fst_conv snd_conv id_apply using v fv by (intro Min_le[OF fin_set]) auto
+    moreover have "length (settled_order st v) \<noteq> min_len id X" using False v fv by (auto simp: A_def active_def X)
+    ultimately show ?thesis using len by simp
+  qed
+  then show "min_len id X < length (settled_order (fst (report_run_phase X)) v)" by (simp add: R)
 qed
 
 
@@ -1445,7 +1490,7 @@ definition rr_spec :: "('s \<Rightarrow> 'w prr_state) \<Rightarrow> ('s \<Right
      inv_bulldoze proj I (rr X) \<and> remaining proj (rr X) < remaining proj X)"
 
 lemma report_run_spec: "rr_spec id inv_rows report_run_phase"
-  using report_run_phase_correct by (simp add: rr_spec_def)
+  using report_run_phase_correct(1) by (simp add: rr_spec_def)
 
 lemma remaining_pos:
   assumes SP: "step_spec proj I step" and I: "inv_bulldoze proj I X" and U: "\<exists>s<n. \<not> snd X s"
@@ -1491,6 +1536,190 @@ proof -
     by (auto simp: inv_bulldoze_def fin_sound_def)
 qed
 
+text \<open>The number of rounds: the least number of vertices settled by an unfinished source
+  grows in every round, so there are at most \<open>n\<close> rounds.\<close>
+definition rr_progress :: "('s \<Rightarrow> 'w prr_state) \<Rightarrow> ('s \<Rightarrow> bool) \<Rightarrow> ('s \<times> (nat \<Rightarrow> bool) \<Rightarrow> 's \<times> (nat \<Rightarrow> bool)) \<Rightarrow> bool" where
+  "rr_progress proj I rr \<longleftrightarrow> (\<forall>X v. inv_bulldoze proj I X \<longrightarrow> (\<exists>s<n. \<not> snd X s) \<longrightarrow> v < n \<longrightarrow> \<not> snd (rr X) v \<longrightarrow>
+     min_len proj X < length (settled_order (proj (fst (rr X))) v))"
+
+lemma report_run_progress: "rr_progress id inv_rows report_run_phase"
+  using report_run_phase_correct(2) by (simp add: rr_progress_def)
+
+lemma min_len_in:
+  assumes "\<exists>s<n. \<not> snd X s"
+  obtains v where "v < n" "\<not> snd X v" "min_len proj X = length (settled_order (proj (fst X)) v)"
+proof -
+  let ?U = "{length (settled_order (proj (fst X)) v) | v. v < n \<and> \<not> snd X v}"
+  have "finite ?U" by simp
+  moreover have "?U \<noteq> {}" using assms by auto
+  ultimately have "Min ?U \<in> ?U" by (rule Min_in)
+  then show ?thesis using that by (auto simp: min_len_def)
+qed
+
+lemma min_len_le:
+  assumes "v < n" "\<not> snd X v"
+  shows "min_len proj X \<le> length (settled_order (proj (fst X)) v)"
+proof -
+  have "finite {length (settled_order (proj (fst X)) v) | v. v < n \<and> \<not> snd X v}" by simp
+  then show ?thesis unfolding min_len_def using assms by (intro Min_le) auto
+qed
+
+lemma min_len_le_n:
+  assumes SP: "step_spec proj I step" and I: "inv_bulldoze proj I X" and U: "\<exists>s<n. \<not> snd X s"
+  shows "min_len proj X \<le> n"
+proof -
+  obtain v where v: "v < n" "\<not> snd X v" "min_len proj X = length (settled_order (proj (fst X)) v)" by (rule min_len_in[OF U])
+  have "I (fst X)" using I by (simp add: inv_bulldoze_def)
+  then show ?thesis using length_settled_order_le(1)[OF step_specD(1)[OF SP _ v(1)] v(1)] v(3) by simp
+qed
+
+lemma bulldoze_round_progress:
+  assumes SP: "step_spec proj I step" and RP: "rr_progress proj I rr" and I: "inv_bulldoze proj I X"
+    and U: "\<exists>s<n. \<not> snd X s" and U': "\<exists>s<n. \<not> snd (bulldoze_round step rr X) s"
+  shows "min_len proj X < min_len proj (bulldoze_round step rr X)"
+proof -
+  define Y where "Y = bulldoze_phase step X"
+  note BP = bulldoze_phase_correct[OF SP I, folded Y_def]
+  have UY: "\<exists>s<n. \<not> snd Y s"
+  proof (rule ccontr)
+    assume "\<not> (\<exists>s<n. \<not> snd Y s)"
+    then have "bulldoze_round step rr X = Y" by (simp add: bulldoze_round_def Y_def)
+    then show False using U' \<open>\<not> (\<exists>s<n. \<not> snd Y s)\<close> by simp
+  qed
+  have r: "bulldoze_round step rr X = rr Y" using UY unfolding bulldoze_round_def Y_def[symmetric] Let_def by auto
+  obtain y where y: "y < n" "\<not> snd Y y" "min_len proj Y = length (settled_order (proj (fst Y)) y)" by (rule min_len_in[OF UY])
+  have "min_len proj X \<le> min_len proj Y" using min_len_le[of y X proj] y BP(3,4) by (metis order_trans)
+  moreover obtain z where z: "z < n" "\<not> snd (rr Y) z" "min_len proj (rr Y) = length (settled_order (proj (fst (rr Y))) z)"
+    using U' r by (metis min_len_in)
+  moreover have "min_len proj Y < length (settled_order (proj (fst (rr Y))) z)" using RP BP(1) UY z(1,2) unfolding rr_progress_def by blast
+  ultimately show ?thesis using r by simp
+qed
+
+subsection \<open>Potentials for the running time\<close>
+
+text \<open>A Bulldoze step for \<open>s\<close> scans the out-edges of \<open>s\<close>. A step that settles a vertex
+  is paid by \<open>Phi_bull\<close>, which charges \<open>outdeg s\<close> for each vertex \<open>s\<close> may still settle;
+  the pointer advances are paid by \<open>Phi_pointer\<close>, as in Initial Report.\<close>
+definition Phi_bull :: "'w prr_state \<Rightarrow> nat" where
+  "Phi_bull st = (\<Sum>s<n. (n - length (settled_order st s)) * out_degree s)"
+
+lemma Phi_bull_same: "settled_order st' = settled_order st \<Longrightarrow> Phi_bull st' = Phi_bull st"
+  by (simp add: Phi_bull_def)
+
+lemma Phi_bull_le: "Phi_bull st \<le> n * m"
+proof -
+  have "Phi_bull st \<le> (\<Sum>s<n. n * out_degree s)" unfolding Phi_bull_def by (intro sum_mono) simp
+  also have "\<dots> = n * m" by (simp add: sum_distrib_left[symmetric] sum_out_degree)
+  finally show ?thesis .
+qed
+
+lemma Phi_bull_settle:
+  assumes "v < n" "length (settled_order st v) < n"
+  shows "Phi_bull (settle v x st) + out_degree v = Phi_bull st"
+proof -
+  have "(n - Suc (length (settled_order st v))) * out_degree v + out_degree v = (n - length (settled_order st v)) * out_degree v"
+    using assms(2) by (metis Suc_diff_Suc mult_Suc add.commute)
+  then show ?thesis
+    unfolding Phi_bull_def settle_simps by (intro sum_lessThan_point_eq[OF assms(1)]) simp_all
+qed
+
+lemma advance_edge_simps:
+  "settled_order (advance_edge e st) = settled_order st" "settled (advance_edge e st) = settled st"
+  "distance (advance_edge e st) = distance st" "parent (advance_edge e st) = parent st" "first_hop (advance_edge e st) = first_hop st"
+  "stack (advance_edge e st) = stack st" "stack_key (advance_edge e st) = stack_key st" "sources_via (advance_edge e st) = sources_via st"
+  "queue (advance_edge e st) = queue st"
+  "edge_pointer (advance_edge e st) = (edge_pointer st)(e := skip_settled st (fst (es!e)) (snd (es!e)) (edge_pointer st e))"
+  by (simp_all add: advance_edge_def)
+
+lemma advance_edge_inv:
+  assumes P: "inv_edge_pointer st"
+  shows "inv_edge_pointer (advance_edge e st)"
+  unfolding inv_edge_pointer_def
+proof (intro allI impI conjI)
+  fix e' i assume e': "e' < m"
+  have P0: "edge_pointer st e' \<le> length (settled_order st (snd (es!e')))"
+    "\<And>i. i < edge_pointer st e' \<Longrightarrow> settled st (fst (es!e')) (settled_order st (snd (es!e')) ! i)"
+    using P e' by (auto simp: inv_edge_pointer_def)
+  note SK = skip_settled_props[where s="fst (es!e')", OF P0(1)]
+  show "edge_pointer (advance_edge e st) e' \<le> length (settled_order (advance_edge e st) (snd (es!e')))"
+    using SK(2) P0(1) by (cases "e' = e") (simp_all add: advance_edge_simps)
+  show "settled (advance_edge e st) (fst (es!e')) (settled_order (advance_edge e st) (snd (es!e')) ! i)"
+    if "i < edge_pointer (advance_edge e st) e'" for i
+    using that P0(2) SK(3) by (cases "e' = e"; cases "i < edge_pointer st e'") (auto simp: advance_edge_simps not_less)
+qed
+
+lemma advance_edge_Phi:
+  assumes P: "inv_edge_pointer st" and e: "e < m" and lenu: "length (settled_order st (snd (es!e))) \<le> n"
+  defines "p0 \<equiv> edge_pointer st e" and "p \<equiv> skip_settled st (fst (es!e)) (snd (es!e)) (edge_pointer st e)"
+  shows "Phi_pointer (advance_edge e st) + (p - p0) = Phi_pointer st"
+    "Phi_scan (advance_edge e st) = Phi_scan st" "Phi_settle (advance_edge e st) = Phi_settle st"
+    "Phi_stack (advance_edge e st) = Phi_stack st" "Phi_bull (advance_edge e st) = Phi_bull st"
+    "p0 \<le> p" "p \<le> length (settled_order st (snd (es!e)))"
+proof -
+  have P0: "p0 \<le> length (settled_order st (snd (es!e)))" using P e by (auto simp: inv_edge_pointer_def p0_def)
+  note SK = skip_settled_props[OF P0, of "fst (es!e)", folded p0_def p_def]
+  show "p0 \<le> p" "p \<le> length (settled_order st (snd (es!e)))" using SK(1,2) by (simp_all add: p_def p0_def)
+  show "Phi_pointer (advance_edge e st) + (p - p0) = Phi_pointer st"
+    unfolding Phi_pointer_def advance_edge_simps
+    by (rule sum_lessThan_point_eq[OF e]) (use SK(1,2) lenu in \<open>auto simp: p_def p0_def\<close>)
+  show "Phi_scan (advance_edge e st) = Phi_scan st"
+    by (simp add: Phi_scan_def available_def advance_edge_simps cong: if_cong)
+  show "Phi_settle (advance_edge e st) = Phi_settle st" "Phi_stack (advance_edge e st) = Phi_stack st"
+    "Phi_bull (advance_edge e st) = Phi_bull st"
+    by (simp_all add: Phi_settle_def Phi_stack_def Phi_bull_def advance_edge_simps)
+qed
+
+text \<open>Initial Report for an edge of a source in \<open>A\<close>.\<close>
+lemma initial_report_on_Phi:
+  assumes I: "inv_report_on A j st" and j: "j < m"
+  shows "Phi_pointer (initial_report_edge j st) + (edge_pointer (initial_report_edge j st) j - edge_pointer st j) = Phi_pointer st"
+    "Phi_scan (initial_report_edge j st) \<le> Phi_scan st"
+    "Phi_stack (initial_report_edge j st) \<le> Suc (Phi_stack st)"
+    "Phi_settle (initial_report_edge j st) = Phi_settle st"
+    "Phi_bull (initial_report_edge j st) = Phi_bull st"
+    "edge_pointer (initial_report_edge j st) j \<le> n"
+proof -
+  note D = inv_report_on_D[OF I]
+  have sn: "fst (es!j) < n" and un: "snd (es!j) < n" using es_nth_V[OF j] by auto
+  have "inv_stack st (fst (es!j))" "inv_edge_pointer st" "length (settled_order st (snd (es!j))) \<le> n"
+    using D(4)[OF sn] D(6) length_settled_order_n[OF D(1)[OF un] un] by simp_all
+  note PH = initial_report_edge_Phi'[OF this j]
+  have pp: "edge_pointer (initial_report_edge j st) j = skip_settled st (fst (es!j)) (snd (es!j)) (edge_pointer st j)"
+    by (simp add: initial_report_edge_def Let_def offer_def split: option.splits)
+  show "Phi_pointer (initial_report_edge j st) + (edge_pointer (initial_report_edge j st) j - edge_pointer st j) = Phi_pointer st"
+    "Phi_scan (initial_report_edge j st) \<le> Phi_scan st"
+    "Phi_stack (initial_report_edge j st) \<le> Suc (Phi_stack st)"
+    "Phi_settle (initial_report_edge j st) = Phi_settle st"
+    "edge_pointer (initial_report_edge j st) j \<le> n"
+    using PH unfolding pp by simp_all
+  show "Phi_bull (initial_report_edge j st) = Phi_bull st"
+    by (rule Phi_bull_same) (simp add: initial_report_edge_def Let_def offer_def split: option.splits)
+qed
+
+text \<open>When every source is finished, the rows hold the result.\<close>
+lemma rows_final:
+  assumes I: "inv_rows st" and un: "unsettled st v = {}" and v: "v < n"
+  shows "set (settled_order st v) = reachable_set v" "distance st v z = \<delta> v z"
+    "reachable v z \<Longrightarrow> z \<noteq> v \<Longrightarrow> parent st v z = tree_parent v z"
+proof -
+  have L: "inv_settled_order (length (settled_order st v)) st v" and DS: "inv_distance st v"
+    using I v inv_row_D by (auto simp: inv_rows_def)
+  have sub: "set (settled_order st v) \<subseteq> reachable_set v" using L by (simp add: inv_settled_order_def)
+  show eq: "set (settled_order st v) = reachable_set v" using inv_settled_order_full_iff[OF L] un by simp
+  show "distance st v z = \<delta> v z"
+  proof (cases "reachable v z")
+    case True then show ?thesis using DS eq by (auto simp: inv_distance_def)
+  next
+    case False
+    then have "z \<notin> set (settled_order st v)" using eq by simp
+    moreover have "relax_min (settled_order st v) v z = None"
+      using False sub reachable_edge by (fastforce simp: relax_min_None_iff)
+    moreover have "\<delta> v z = None" using False by (simp add: delta_None_iff)
+    ultimately show ?thesis using DS by (simp add: inv_distance_def)
+  qed
+  show "reachable v z \<Longrightarrow> z \<noteq> v \<Longrightarrow> parent st v z = tree_parent v z" using DS eq by (auto simp: inv_distance_def)
+qed
+
 definition prr_bulldoze :: "'w prr_state" where
   "prr_bulldoze = fst (bulldoze_run bulldoze_step report_run_phase (fold init_source [0..<n] initial_state))"
 
@@ -1503,22 +1732,9 @@ theorem prr_bulldoze_correct:
 proof -
   note R = bulldoze_run_correct[OF bulldoze_step_spec report_run_spec inv_round_rows[OF init_inv order.refl], folded prr_bulldoze_def]
   have un: "unsettled prr_bulldoze v = {}" using R(2) v by simp
-  have L: "inv_settled_order (length (settled_order prr_bulldoze v)) prr_bulldoze v" and DS: "inv_distance prr_bulldoze v"
-    using R(1) v inv_row_D by (auto simp: inv_rows_def)
-  have sub: "set (settled_order prr_bulldoze v) \<subseteq> reachable_set v" using L by (simp add: inv_settled_order_def)
-  show eq: "set (settled_order prr_bulldoze v) = reachable_set v" using inv_settled_order_full_iff[OF L] un by simp
-  show "distance prr_bulldoze v z = \<delta> v z"
-  proof (cases "reachable v z")
-    case True then show ?thesis using DS eq by (auto simp: inv_distance_def)
-  next
-    case False
-    then have "z \<notin> set (settled_order prr_bulldoze v)" using eq by simp
-    moreover have "relax_min (settled_order prr_bulldoze v) v z = None"
-      using False sub reachable_edge by (fastforce simp: relax_min_None_iff)
-    moreover have "\<delta> v z = None" using False by (simp add: delta_None_iff)
-    ultimately show ?thesis using DS by (simp add: inv_distance_def)
-  qed
-  show "reachable v z \<Longrightarrow> z \<noteq> v \<Longrightarrow> parent prr_bulldoze v z = tree_parent v z" using DS eq by (auto simp: inv_distance_def)
+  show "set (settled_order prr_bulldoze v) = reachable_set v" "distance prr_bulldoze v z = \<delta> v z"
+    "reachable v z \<Longrightarrow> z \<noteq> v \<Longrightarrow> parent prr_bulldoze v z = tree_parent v z"
+    using rows_final[OF R(1) un v] by simp_all
 qed
 
 end
