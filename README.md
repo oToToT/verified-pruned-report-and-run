@@ -8,8 +8,9 @@ Masuda ([arXiv:2612.10885](https://arxiv.org/abs/2612.10885)).
   "negative cycle" or every distance, in `O(n(n+m))` operations.
 * **Fully verified.** The proof covers the result and an explicit bound on the running time. It contains
   no `sorry` and no `quick_and_dirty`.
-* **The paper's Section 6 variants.** Bulldoze is verified down to LLVM code too (`prr_bulldoze_apsp`,
-  same specification and bound, 2–3× faster). Double-Pruned and Bull+DP are verified as algorithms.
+* **The paper's Section 6 variants.** Bulldoze and Double-Pruned are verified down to LLVM code too
+  (`prr_bulldoze_apsp`, `prr_double_pruned_apsp`: same specification and bound). Bull+DP is verified as
+  an algorithm.
 
 ---
 
@@ -19,7 +20,8 @@ Masuda ([arXiv:2612.10885](https://arxiv.org/abs/2612.10885)).
 
 ```c
 int64_t *prr_apsp(uint64_t n, uint64_t m, const uint64_t *off, const uint64_t *dst, const int64_t *wt);
-int64_t *prr_bulldoze_apsp(/* same parameters */);   // the Bulldoze variant: same specification
+int64_t *prr_bulldoze_apsp(/* same parameters */);        // the Bulldoze variant: same specification
+int64_t *prr_double_pruned_apsp(/* same parameters */);   // the Double-Pruned variant: same specification
 ```
 
 | | |
@@ -52,8 +54,8 @@ lemma apsp_result_iff:
 | Theorem | Level | Says |
 |---|---|---|
 | `apsp_impl_correct` | LLVM code | `prr_apsp` is correct and runs in `O(n(n+m))`, for signed 64-bit weights |
-| `bull_apsp_impl_correct` | LLVM code | `prr_bulldoze_apsp`: the same specification and bound, with the Bulldoze variant as the core |
-| `prr_impl_correct`, `bull_impl_correct` | LLVM code | The PR&R and Bulldoze cores, for non-negative 64-bit weights |
+| `bull_apsp_impl_correct`, `dp_apsp_impl_correct` | LLVM code | `prr_bulldoze_apsp`, `prr_double_pruned_apsp`: the same specification and bound, with the variant as the core |
+| `prr_impl_correct`, `bull_impl_correct`, `dp_impl_correct` | LLVM code | The PR&R, Bulldoze and Double-Pruned cores, for non-negative 64-bit weights |
 | `prr_correct`, `prr_weight_ops` | algorithm | PR&R computes `δ` and the shortest-path tree for **any** ordered weight type, using at most `n(n+m)` additions and `2n(n+m)+2nm` key comparisons |
 | `johnson_None`, `johnson_Some` | algorithm | Bellman–Ford + reweighting + PR&R detects negative cycles exactly, and otherwise returns `δ` |
 | `prr_bulldoze_correct` | algorithm | The Bulldoze variant (§6.2) computes `δ` and the tree |
@@ -95,14 +97,14 @@ make bench-variants   # the Section 6 variants: time and operation counts
 std::vector<prr::Edge> edges{{0, 1, 4}, {0, 2, 2}, {2, 1, -3}};   // {from, to, weight}
 auto g = prr::CsrGraph::from_edges(3, edges);   // sorts by source, keeps the lightest parallel edge
 std::optional<prr::DistanceMatrix> d = prr::apsp(g);   // nullopt = negative cycle
-// prr::apsp(g, prr::Algorithm::bulldoze) runs the verified Bulldoze variant instead
+// prr::apsp(g, prr::Algorithm::bulldoze) (or ::double_pruned) runs a verified variant instead
 if (d) if (auto p = (*d)(0, 1)) std::cout << p->distance << ' ' << p->edges;   // -1 2
 ```
 
 `apsp` checks the theorem's size bounds exactly, using 128-bit arithmetic. If a bound fails, it throws
 `prr::precondition_error` instead of calling the verified code.
 
-**CLI:** `build/prr [--algorithm=bulldoze] graph.txt`. The input is `n m` followed by `m` lines `u v w`.
+**CLI:** `build/prr [--algorithm=bulldoze|double-pruned] graph.txt`. The input is `n m` followed by `m` lines `u v w`.
 The CLI prints the distance matrix, or `negative cycle`.
 
 ---
@@ -172,12 +174,13 @@ flowchart LR
   end
   subgraph I["Implementation: Isabelle/LLVM with Time"]
     Memory[PRR_Memory<br/>array layout, α] --> Base[PRR_Impl_Base] --> Core[PRR_Core<br/>phases as NREST programs] --> Main[PRR<br/>prr_impl_correct] --> APSP[PRR_APSP<br/>apsp_impl_correct]
-    APSP --> BImpl[PRR_Bulldoze_Impl<br/>bull_impl_correct] --> Export[PRR_Export<br/>bull_apsp_impl_correct, export]
+    APSP --> BImpl[PRR_Bulldoze_Impl<br/>bull_impl_correct] --> DImpl[PRR_Double_Pruned_Impl<br/>dp_impl_correct] --> Export[PRR_Export<br/>*_apsp_impl_correct, export]
   end
   Abstract --> Bulldoze
   Abstract --> Memory
   Johnson --> APSP
   Bulldoze --> BImpl
+  DP --> DImpl
 ```
 
 **Correctness.**
@@ -229,8 +232,8 @@ condition the proof needs:
 
 ## 5. Scope and limitations
 
-* **Double-Pruned and Bull+DP are verified as algorithms, not as LLVM code.** Their theorems cover
-  correctness, but not running time. The C++ variants in `cpp/testing/reference/` are unverified.
+* **Bull+DP is verified as an algorithm, not as LLVM code.** Its theorem covers correctness, but not
+  running time. The C++ variants in `cpp/testing/reference/` are unverified.
 * **Negative cycles are reported globally.** One anywhere in the graph makes the whole result "negative
   cycle". Per-pair `-∞` distances are not computed.
 * **The final triple states distances only.** Parents are proved correct at the algorithm level

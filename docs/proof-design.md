@@ -183,3 +183,20 @@ or Finished as 0, 1 or 2.
 The final bound is the one of PR&R, `3000·(n+1)·(n+m+1)` for the core and
 `3100·(n+1)·(n+m+1)` with the signed-weight wrapper (`bull_apsp_impl_correct` in
 `thys/impl/export/PRR_Export.thy`).
+
+## Double-Pruned in LLVM (`thys/impl/variants/PRR_Double_Pruned_Impl.thy`)
+
+The memory array of PR&R is kept. The extra state is two arrays: the predecessor `P`
+stored with each stack entry (`n²` words) and the cache of each edge (`m` words, `x·n+t+1`
+for `(x,t)`, 0 for none). `beta` maps the three arrays to the abstract `dp_state`.
+
+* **Edge weights in Report.** Try relaxes the edge `(x,t)` behind a candidate, but Report
+  only knows the vertices. The weight is recovered as `D[u,t] − D[u,x]`, which the
+  invariants make exact (`deliver_weight`).
+* **Report for any source set.** The Report programs take a flag (all sources) or the
+  finished flags and a length (the active sources of Bulldoze), so Bull+DP can reuse them.
+* **The potential.** `psiD = 800·Φ_settle + 650·Φ_scan + 100·Φ_stack + 40·Φ_pointer`, with
+  the Double-Pruned `Φ_scan` (its availability includes the predecessor). Settling without
+  relaxations still pays for the new scans it makes possible (`Phi_scan_dp_settle_dp`).
+
+The bound is the same as for PR&R (`dp_impl_correct`, `dp_apsp_impl_correct`).
