@@ -573,6 +573,303 @@ proof -
     done
 qed
 
+subsection \<open>Initial Report\<close>
+
+lemma sub_op_spec:
+  assumes "b \<le> a"
+  shows "sub_op a b \<le> SPEC (\<lambda>r. r = a - b) (\<lambda>_. each_operation 1)"
+  unfolding SPEC_def arith_defs
+  apply (spec_vcg rules: )
+  using assms apply (all \<open>(not_cost, (simp; fail))?\<close>)
+  apply (all \<open>(post simps: )?\<close>)
+  done
+
+lemma dist_weight_spec:
+  assumes "well_formed_memory mem" "u < n" "x < n" "t < n" "distance (alpha mem) u t \<noteq> None" "distance (alpha mem) u x \<noteq> None"
+    "fst (the (distance (alpha mem) u x)) \<le> fst (the (distance (alpha mem) u t))"
+  shows "dist_weight n mem u x t \<le> SPEC (\<lambda>r. r = fst (the (distance (alpha mem) u t)) - fst (the (distance (alpha mem) u x)))
+    (\<lambda>_. each_operation 21)"
+  unfolding dist_weight_def SPEC_def
+  apply (spec_vcg rules: read_write_rules gwp_SPEC_final[OF sub_op_spec])
+  using assms apply (all \<open>(not_cost, (simp; fail))?\<close>)
+  apply (all \<open>(post simps: )?\<close>)
+  done
+
+lemma settled_distance:
+  assumes "inv_row_dp X s" "settled (fst X) s x"
+  shows "distance (fst X) s x = \<delta> s x" "distance (fst X) s x \<noteq> None"
+proof -
+  note RD = inv_row_dp_D[OF assms(1)]
+  have xL: "x \<in> set (settled_order (fst X) s)" using assms(2) inv_settled_order_settled[OF RD(1)] by simp
+  show D: "distance (fst X) s x = \<delta> s x" using RD(2) xL by (simp add: inv_distance_dp_def)
+  have "reachable s x" using xL RD(1) by (auto simp: inv_settled_order_def)
+  then show "distance (fst X) s x \<noteq> None" using D by (simp add: delta_None_iff)
+qed
+
+text \<open>The weight of the edge that delivers a candidate is the difference of two distances.\<close>
+lemma deliver_weight:
+  assumes RU: "inv_row_dp X u" and C: "t \<in> set (settled_order (fst X) u) \<or> (stack (fst X) u \<noteq> [] \<and> t = hd (stack (fst X) u))"
+    and tu: "t \<noteq> u" and un: "u < n"
+  defines "x \<equiv> parent (fst X) u t"
+  shows "x \<in> set (settled_order (fst X) u)" "distance (fst X) u t \<noteq> None" "distance (fst X) u x \<noteq> None"
+    "fst (the (distance (fst X) u t)) = fst (the (distance (fst X) u x)) + w' x t"
+proof -
+  note RD = inv_row_dp_D[OF RU]
+  have DX: "distance (fst X) u x = \<delta> u x" "\<delta> u x \<noteq> None" if "x \<in> set (settled_order (fst X) u)"
+  proof -
+    show "distance (fst X) u x = \<delta> u x" using RD(2) that by (simp add: inv_distance_dp_def)
+    have "reachable u x" using that RD(1) by (auto simp: inv_settled_order_def)
+    then show "\<delta> u x \<noteq> None" by (simp add: delta_None_iff)
+  qed
+  have "x \<in> set (settled_order (fst X) u) \<and> distance (fst X) u t \<noteq> None
+    \<and> fst (the (distance (fst X) u t)) = fst (the (distance (fst X) u x)) + w' x t"
+    using C
+  proof
+    assume tL: "t \<in> set (settled_order (fst X) u)"
+    have rt: "reachable u t" using tL RD(1) by (auto simp: inv_settled_order_def)
+    have xp: "x = tree_parent u t" "distance (fst X) u t = \<delta> u t" using RD(2) tL tu by (auto simp: inv_distance_dp_def x_def)
+    note TP = tree_parent_props[OF rt tu]
+    have Cd: "parent_candidate u t (tree_parent u t)" using tree_parent_candidate[OF rt tu] .
+    have "the (\<delta> u (tree_parent u t)) < the (\<delta> u t)" using parent_candidate_less[OF Cd] .
+    then have kl: "\<kappa> u (tree_parent u t) < \<kappa> u t" by (simp add: kappa_def key_less_iff)
+    have xL: "x \<in> set (settled_order (fst X) u)"
+      using RD(1) tL TP(2) kl xp(1) by (auto simp: inv_settled_order_def)
+    have "fst (the (\<delta> u t)) = fst (the (\<delta> u x)) + w' x t"
+      using TP(3) xp(1) by (simp add: dist_pair_add_def edge_dist_pair_def)
+    then show ?thesis using xL xp(2) DX[OF xL] rt by (simp add: delta_None_iff)
+  next
+    assume h: "stack (fst X) u \<noteq> [] \<and> t = hd (stack (fst X) u)"
+    have ns: "\<not> settled (fst X) u t" using RD(3) h by (simp add: inv_stack_dp_def Let_def)
+    have tL: "t \<notin> set (settled_order (fst X) u)" using ns inv_settled_order_settled[OF RD(1)] by simp
+    have Dt: "distance (fst X) u t \<noteq> None" using RD(3) h ns by (cases "stack (fst X) u") (auto simp: inv_stack_dp_def Let_def)
+    have P: "x \<in> set (settled_order (fst X) u)" "distance (fst X) u t = Some (the (\<delta> u x) \<oplus> edge_dist_pair x t)"
+      using RD(2) tL Dt by (auto simp: inv_distance_dp_def x_def)
+    show ?thesis using P Dt DX[OF P(1)] by (auto simp: dist_pair_add_def edge_dist_pair_def)
+  qed
+  then show "x \<in> set (settled_order (fst X) u)" "distance (fst X) u t \<noteq> None"
+    "fst (the (distance (fst X) u t)) = fst (the (distance (fst X) u x)) + w' x t" by auto
+  show "distance (fst X) u x \<noteq> None" using DX \<open>x \<in> set (settled_order (fst X) u)\<close> by simp
+qed
+
+lemma deliver_dp_prog_spec:
+  assumes W: "wf_dp (mem, spA, cA)" and j: "j < m'" and su: "es' ! j = (s, u)"
+    and RS: "inv_row_dp (beta (mem, spA, cA)) s" and RU: "inv_row_dp (beta (mem, spA, cA)) u"
+    and C: "t \<in> set (settled_order (alpha mem) u) \<or> (stack (alpha mem) u \<noteq> [] \<and> t = hd (stack (alpha mem) u))"
+  shows "deliver_dp_prog n (mem, spA, cA) j s u t \<le> SPEC (\<lambda>Y. wf_dp Y \<and> beta Y = deliver_dp j s u t (beta (mem, spA, cA)))
+    (\<lambda>_. each_operation 540)"
+proof -
+  have sun: "s < n" "u < n" using es'_V[of s u] nth_mem[of j es'] j su by auto
+  have tn: "t < n"
+  proof -
+    note RD = inv_row_dp_D[OF RU]
+    show ?thesis using C
+    proof
+      assume "t \<in> set (settled_order (alpha mem) u)"
+      then have "reachable u t" using RD(1) by (auto simp: inv_settled_order_def)
+      then show ?thesis using reachable_V sun(2) by blast
+    next
+      assume "stack (alpha mem) u \<noteq> [] \<and> t = hd (stack (alpha mem) u)"
+      then show ?thesis using Htop_lt[OF conjunct1[OF W[unfolded wf_dp_simps]]] by auto
+    qed
+  qed
+  have su_e: "(s, u) \<in> set es'" using nth_mem[of j es'] j su by simp
+  have wsu: "wt ! j = w' s u" using csr_weight_nth[OF j] es'_nth[OF j] su by simp
+  note RDS = inv_row_dp_D[OF RS]
+  have RS': "row_ok (alpha mem) s" using row_okI[OF RDS(1) RDS(2) sun(1)] by simp
+  have Dx: "\<And>x. settled (alpha mem) s x \<Longrightarrow> distance (alpha mem) s x \<noteq> None"
+    using settled_distance(2)[OF RS] by simp
+  have C': "t \<in> set (settled_order (fst (beta (mem, spA, cA))) u) \<or> (stack (fst (beta (mem, spA, cA))) u \<noteq> [] \<and> t = hd (stack (fst (beta (mem, spA, cA))) u))"
+    using C by simp
+  have DE: "t \<noteq> u \<Longrightarrow> (parent (alpha mem) u t, t) \<in> set es'" using deliver_edge[OF RU C'] sun by simp
+  have DW: "t \<noteq> u \<Longrightarrow> distance (alpha mem) u t \<noteq> None \<and> distance (alpha mem) u (parent (alpha mem) u t) \<noteq> None
+      \<and> fst (the (distance (alpha mem) u t)) = fst (the (distance (alpha mem) u (parent (alpha mem) u t))) + w' (parent (alpha mem) u t) t"
+    using deliver_weight[OF RU C'] sun by simp
+  have pn: "t \<noteq> u \<Longrightarrow> parent (alpha mem) u t < n" using DE es'_V by blast
+  show ?thesis
+    unfolding deliver_dp_prog_def SPEC_def prod.case
+    apply (spec_vcg rules: read_write_rules gwp_SPEC_final[OF eq_op_spec] gwp_SPEC_final[OF dist_weight_spec]
+        gwp_SPEC_final[OF try_dp_prog_spec])
+    using W j sun tn su_e wsu RS' Dx DE DW pn apply (all \<open>(not_cost, (simp; fail))?\<close>)
+    apply (all \<open>(post simps: deliver_dp_def)?\<close>)
+    done
+qed
+
+lemma inv_row_dp_pointer[simp]: "inv_row_dp (st\<lparr>edge_pointer := P\<rparr>, a) v = inv_row_dp (st, a) v"
+  by (simp add: inv_row_dp_def inv_settled_order_def inv_distance_dp_def inv_stack_dp_def Let_def)
+
+lemma deliver_dp_pointer[simp]: "edge_pointer (fst (deliver_dp j s u t Z)) = edge_pointer (fst Z)"
+  using deliver_dp_eq[of j s u t Z] try_dp_frame(4) by metis
+
+lemma dp_act_spec:
+  assumes "well_formed_memory mem" "s < n" "s < length finA"
+  shows "dp_act all mem finA mu s \<le> SPEC (\<lambda>r. r = (all \<or> (finA ! s = 0 \<and> length (settled_order (alpha mem) s) = mu)))
+    (\<lambda>_. each_operation 16)"
+  unfolding dp_act_def SPEC_def
+  apply (spec_vcg rules: gwp_SPEC_final[OF is_active_spec])
+  using assms apply (all \<open>(not_cost, (simp; fail))?\<close>)
+  apply (all \<open>(post' simps: )?\<close>)
+  done
+
+lemma ireport_dp_edge_prog_spec:
+  assumes W: "wf_dp (mem, spA, cA)" and j: "j < m'" and src: "fst (es' ! j) = s" and L: "length finA = n"
+    and IR: "inv_report_dp_on A j (beta (mem, spA, cA))"
+    and AA: "\<And>v. v < n \<Longrightarrow> A v = (all \<or> (finA ! v = 0 \<and> length (settled_order (alpha mem) v) = mu))"
+  shows "ireport_dp_edge_prog n all finA mu (mem, spA, cA) s j \<le> SPEC (\<lambda>Y. wf_dp Y \<and> beta Y = initial_report_dp_on A j (beta (mem, spA, cA)))
+     (\<lambda>Y. each_operation (40 * (edge_pointer (fst (beta Y)) j - edge_pointer (alpha mem) j) + 680))"
+proof -
+  note D = inv_report_dp_on_D[OF IR]
+  have ej: "es' ! j = (s, dst ! j)" using es'_nth[OF j] src by simp
+  have sun: "s < n" "dst ! j < n" using es'_V[of s "dst ! j"] nth_mem[of j es'] j ej by auto
+  have ptr: "edge_pointer (alpha mem) j \<le> length (settled_order (alpha mem) (dst ! j))"
+    using D(6) j ej by (auto simp: inv_edge_pointer_def)
+  have lenu: "length (settled_order (alpha mem) (dst ! j)) \<le> n"
+    using length_settled_order_n[OF D(2)[OF sun(2)] sun(2)] by simp
+  have RS: "inv_row_dp (alpha mem, \<lparr>stack_pred = sp_of spA, cache = cache_of cA\<rparr>) s"
+    "inv_row_dp (alpha mem, \<lparr>stack_pred = sp_of spA, cache = cache_of cA\<rparr>) (dst ! j)"
+    using D(1) sun by (auto simp: beta_def)
+  note SK = skip_settled_props[OF ptr, of s]
+  have pn: "skip_settled (alpha mem) s (dst ! j) (edge_pointer (alpha mem) j) \<le> n" using SK(2) lenu by linarith
+  have sL: "s < length finA" using sun L by simp
+  show ?thesis
+  proof (cases "all \<or> (finA ! s = 0 \<and> length (settled_order (alpha mem) s) = mu)")
+    case False
+    have skip: "beta (mem, spA, cA) = initial_report_dp_on A j (beta (mem, spA, cA))"
+      using AA[OF sun(1)] False by (auto simp: initial_report_dp_on_def beta_def ej Let_def)
+    show ?thesis
+      unfolding ireport_dp_edge_prog_def SPEC_def prod.case
+      apply (spec_vcg rules: gwp_SPEC_final[OF dp_act_spec])
+      using W sun sL False apply (all \<open>(not_cost, (simp; fail))?\<close>)
+      apply (all \<open>(simp add: skip[symmetric] split: if_splits)?\<close>)
+      apply (all \<open>(rule Some_le_SomeI, rule each_operation_leI, uc_le, simp)?\<close>)
+      apply (all \<open>(rule each_operation_leI, uc_le, simp)?\<close>)
+      done
+  next
+    case True
+    have As: "A s" using AA[OF sun(1)] True by simp
+    show ?thesis
+      unfolding ireport_dp_edge_prog_def SPEC_def prod.case less_op_def
+      apply (spec_vcg rules: read_write_rules gwp_SPEC_final[OF dp_act_spec] gwp_SPEC_final[OF skip_settled_prog_spec]
+          gwp_SPEC_final[OF deliver_dp_prog_spec])
+      using W j sun ptr pn sL ej RS True apply (all \<open>(not_cost, (simp; fail))?\<close>)
+      apply (all \<open>(not_cost, (simp add: beta_def; fail))?\<close>)
+      apply (all \<open>(post' simps: initial_report_dp_on_def Let_def ej As beta_def)?\<close>)
+      done
+  qed
+qed
+
+definition psiD :: "nat dp_state \<Rightarrow> nat" where
+  "psiD X = 800 * Phi_settle (fst X) + 650 * Phi_scan_dp X + 100 * Phi_stack (fst X) + 40 * Phi_pointer (fst X)"
+
+lemma psiD_ireport:
+  assumes I: "inv_report_dp_on A j X" and j: "j < m'"
+  shows "psiD (initial_report_dp_on A j X) + 40 * (edge_pointer (fst (initial_report_dp_on A j X)) j - edge_pointer (fst X) j)
+    \<le> psiD X + 100"
+proof -
+  note D = inv_report_dp_on_D[OF I]
+  have u: "snd (es' ! j) < n" "fst (es' ! j) < n" using es_nth_V[of j] j by auto
+  have H: "stack_sorted_dp X (fst (es' ! j))" using inv_stack_dp_sorted D(4) u(2) by blast
+  have len: "length (settled_order (fst X) (snd (es' ! j))) \<le> n" using length_settled_order_n[OF D(2)[OF u(1)] u(1)] .
+  have j': "j < m" using j by simp
+  note PH = initial_report_dp_on_Phi[where A = A, OF H D(6) len j']
+  show ?thesis unfolding psiD_def using PH by linarith
+qed
+
+lemma ireport_dp_body_spec:
+  assumes W: "wf_dp (mem, spA, cA)" and x: "x < n" and j: "off ! x \<le> j" "j < m'" and L: "length finA = n"
+    and IR: "inv_report_dp_on A j (beta (mem, spA, cA))"
+    and AA: "\<And>v. v < n \<Longrightarrow> A v = (all \<or> (finA ! v = 0 \<and> length (settled_order (alpha mem) v) = mu))"
+  shows "ireport_dp_body n all finA mu (x, j, mem, spA, cA) \<le> SPEC (\<lambda>(x', j', Y). wf_dp Y \<and>
+        (if j < off ! Suc x then x' = x \<and> j' = Suc j \<and> beta Y = initial_report_dp_on A j (beta (mem, spA, cA))
+         else x' = Suc x \<and> j' = j \<and> Y = (mem, spA, cA)))
+     (\<lambda>(x', j', Y). each_operation (if j < off ! Suc x then 40 * (edge_pointer (fst (beta Y)) j - edge_pointer (alpha mem) j) + 700 else 15))"
+proof -
+  have src: "j < off ! Suc x \<Longrightarrow> fst (es' ! j) = x" using edge_in_out[OF x j(1)] by simp
+  have x1: "x + 1 < word_bound" "j + 1 < word_bound" using x n2_lt j(2) m_lt by simp_all
+  show ?thesis
+    unfolding ireport_dp_body_def SPEC_def less_op_def prod.case
+    apply (spec_vcg rules: read_write_rules gwp_SPEC_final[OF add_op_spec] gwp_SPEC_final[OF ireport_dp_edge_prog_spec[where A = A]])
+    apply (all \<open>(not_cost, rule L)?\<close>)
+    apply (all \<open>(not_cost, rule IR)?\<close>)
+    apply (all \<open>(not_cost, rule AA, assumption)?\<close>)
+    using W x j src x1 apply (all \<open>(not_cost, (simp add: nth_plus1; fail))?\<close>)
+    apply (all \<open>(clarsimp simp: nth_plus1)?\<close>)
+    apply (all \<open>(rule each_operation_leI, uc_le, simp; fail)?\<close>)
+    done
+qed
+
+lemma ireport_dp_loop_spec:
+  assumes W: "wf_dp X0" and IR: "inv_report_dp_on A 0 (beta X0)" and L: "length finA = n" and mm: "mm = m'"
+    and AA: "\<And>v. v < n \<Longrightarrow> A v = (all \<or> (finA ! v = 0 \<and> length (settled_order (fst (beta X0)) v) = mu))"
+  shows "monadic_WHILEIT (\<lambda>_. True) (\<lambda>(x, j, X). less_op j mm) (ireport_dp_body n all finA mu) (0, 0, X0)
+    \<le> SPEC (\<lambda>(x, j, Y). wf_dp Y \<and> beta Y = fold (initial_report_dp_on A) [0..<m'] (beta X0)
+         \<and> psiD (beta Y) \<le> psiD (beta X0) + 810 * m' + 30 * n)
+       (\<lambda>(x, j, Y). each_operation (810 * m' + 30 * n + psiD (beta X0) - psiD (beta Y) + 3))"
+proof -
+  have m0: "0 < m' \<Longrightarrow> 0 < n" using off_n off_0 by (cases n) auto
+  show ?thesis
+    apply (rule SPEC_conseq[OF while_each_operation[where
+          I = "\<lambda>(x, j, Y). wf_dp Y \<and> x \<le> n \<and> (j < m' \<longrightarrow> x < n) \<and> off ! x \<le> j \<and> j \<le> m'
+                \<and> beta Y = fold (initial_report_dp_on A) [0..<j] (beta X0) \<and> inv_report_dp_on A j (beta Y)"
+          and E = "\<lambda>(x, j, Y). 810 * (m' - j) + 30 * (n - x) + psiD (beta Y)"
+          and B = "\<lambda>(x, j, Y). j < m'" and cb = 1
+          and cf = "\<lambda>(x, j, Y) (x', j', Y'). if j < off ! Suc x then 40 * (edge_pointer (fst (beta Y')) j - edge_pointer (fst (beta Y)) j) + 700 else 15"]])
+    subgoal using W IR m0 off_0 by simp
+    subgoal for st by (cases st) (simp only: prod.case mm, rule less_op_spec)
+    subgoal premises p for st
+    proof -
+      obtain x j mem spA cA where st: "st = (x, j, mem, spA, cA)" by (metis prod.collapse)
+      have I: "wf_dp (mem, spA, cA)" "x < n" "off ! x \<le> j" "j < m'"
+        "beta (mem, spA, cA) = fold (initial_report_dp_on A) [0..<j] (beta X0)" "inv_report_dp_on A j (beta (mem, spA, cA))"
+        using p st by auto
+      have adv: "off ! Suc x \<le> j \<Longrightarrow> Suc x < n" using I(2,4) off_n by (cases "Suc x = n") auto
+      have so: "settled_order (alpha mem) = settled_order (fst (beta X0))"
+        using arg_cong[OF I(5), of "\<lambda>Z. settled_order (fst Z)"] by (simp add: fold_initial_report_dp_on_frame)
+      have AAr: "\<And>v. v < n \<Longrightarrow> A v = (all \<or> (finA ! v = 0 \<and> length (settled_order (alpha mem) v) = mu))"
+        using AA so by simp
+      have inv: "inv_report_dp_on A (Suc j) (initial_report_dp_on A j (beta (mem, spA, cA)))"
+        by (rule initial_report_dp_on_inv[OF I(6)]) (use I(4) in simp)
+      note ps = psiD_ireport[OF I(6) I(4)]
+      have upt: "fold (initial_report_dp_on A) [0..<Suc j] (beta X0) = initial_report_dp_on A j (beta (mem, spA, cA))" using I(5) by simp
+      show ?thesis unfolding st
+        apply (rule SPEC_conseq[OF ireport_dp_body_spec[OF I(1-4) L I(6)]])
+         apply (rule AAr, assumption)
+        subgoal premises q for z
+        proof -
+          obtain x' j' Y where z: "z = (x', j', Y)" by (metis prod.collapse)
+          show ?thesis
+          proof (cases "j < off ! Suc x")
+            case True
+            have Q: "wf_dp Y" "x' = x" "j' = Suc j" "beta Y = initial_report_dp_on A j (beta (mem, spA, cA))" using q z True by auto
+            have ar: "m' - j = Suc (m' - Suc j)" using I(4) by simp
+            have ar2: "40 * (edge_pointer (fst (beta Y)) j - edge_pointer (alpha mem) j) + 700 + 1 + 2
+                + (810 * (m' - Suc j) + 30 * (n - x) + psiD (beta Y)) \<le> 810 * (m' - j) + 30 * (n - x) + psiD (beta (mem, spA, cA))"
+              using ps[unfolded beta_simps(1)] ar unfolding Q(4) by linarith
+            have fold': "beta Y = fold (initial_report_dp_on A) [0..<Suc j] (beta X0)" using Q(4) upt by simp
+            show ?thesis using Q True ar2 fold' inv I(1-4) by (auto simp: z)
+          next
+            case False
+            have Q: "x' = Suc x" "j' = j" "Y = (mem, spA, cA)" using q z False by auto
+            show ?thesis using Q False adv I by (auto simp: z)
+          qed
+        qed
+        done
+    qed
+    subgoal by (auto split: prod.splits intro!: each_operation_mono)
+    done
+qed
+
+lemma ireport_dp_prog_spec:
+  assumes W: "wf_dp X0" and IR: "inv_report_dp_on A 0 (beta X0)" and L: "length finA = n" and mm: "mm = m'"
+    and AA: "\<And>v. v < n \<Longrightarrow> A v = (all \<or> (finA ! v = 0 \<and> length (settled_order (fst (beta X0)) v) = mu))"
+  shows "ireport_dp_prog n mm all finA mu X0 \<le> SPEC (\<lambda>Y. wf_dp Y \<and> beta Y = fold (initial_report_dp_on A) [0..<m'] (beta X0)
+         \<and> psiD (beta Y) \<le> psiD (beta X0) + 810 * m' + 30 * n)
+       (\<lambda>Y. each_operation (810 * m' + 30 * n + psiD (beta X0) - psiD (beta Y) + 5))"
+  unfolding ireport_dp_prog_def SPEC_def
+  apply (spec_vcg rules: gwp_SPEC_final[OF ireport_dp_loop_spec[OF W IR L mm AA]] gwp_case_prod)
+  apply (all \<open>(clarsimp)?\<close>)
+  apply (all \<open>(rule each_operation_leI, uc_le, simp; fail)?\<close>)
+  done
+
 end
 
 end
