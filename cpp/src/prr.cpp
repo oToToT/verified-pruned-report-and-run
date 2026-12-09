@@ -111,7 +111,9 @@ std::optional<DistanceMatrix> apsp(const CsrGraph& g, Algorithm algorithm) {
         "weights too large: (n+1) * (P + n*N) must be below 2^62, where P is the largest "
         "positive weight and N the magnitude of the most negative one");
   // check_size bounds n and m below 2^62, so they fit the int64_t parameters.
-  const auto entry = algorithm == Algorithm::bulldoze ? prr_bulldoze_apsp : prr_apsp;
+  const auto entry = algorithm == Algorithm::bulldoze        ? prr_bulldoze_apsp
+                     : algorithm == Algorithm::double_pruned ? prr_double_pruned_apsp
+                                                             : prr_apsp;
   std::int64_t* out = entry(static_cast<std::int64_t>(n), static_cast<std::int64_t>(g.num_edges()),
                             mut(g.offsets()), mut(g.targets()), mut(g.weights()));
   DistanceMatrix result(g.num_vertices(), out);

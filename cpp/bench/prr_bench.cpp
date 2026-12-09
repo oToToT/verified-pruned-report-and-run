@@ -20,7 +20,7 @@
 // G(N, M) with weights uniform in 1 ..= 10^9. For each implementation it prints the
 // median time and the mean numbers of distance comparisons and additions divided by N^2,
 // counted as in Section 7. The verified implementations ("verified" for PR&R,
-// "v-Bulldoze") are timed on the same graphs.
+// "v-Bulldoze", "v-D-Pruned") are timed on the same graphs.
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -97,7 +97,8 @@ int variants(int reps, std::vector<std::pair<prr::vertex_t, std::int64_t>> sizes
     };
     // The verified code, for comparison (no operation counts).
     for (const auto& [name, algorithm] : {std::pair{"verified", prr::Algorithm::standard},
-                                          std::pair{"v-Bulldoze", prr::Algorithm::bulldoze}}) {
+                                          std::pair{"v-Bulldoze", prr::Algorithm::bulldoze},
+                                          std::pair{"v-D-Pruned", prr::Algorithm::double_pruned}}) {
       std::vector<double> ts;
       for (const auto& g : graphs) {
         const auto start = Clock::now();

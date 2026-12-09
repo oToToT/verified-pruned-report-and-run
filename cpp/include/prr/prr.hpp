@@ -43,8 +43,9 @@ struct DistancePair {
 // The core algorithm: PR&R, or one of its variations from Section 6 of the paper. All
 // compute the same matrix.
 enum class Algorithm {
-  standard,  // Pruned Report-and-Run
-  bulldoze,  // its Bulldoze variation
+  standard,       // Pruned Report-and-Run
+  bulldoze,       // its Bulldoze variation
+  double_pruned,  // its Double-Pruned variation
 };
 
 // A precondition of the verified code does not hold for this input.

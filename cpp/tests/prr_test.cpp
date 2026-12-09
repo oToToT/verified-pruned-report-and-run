@@ -193,7 +193,7 @@ void check_variants(vertex_t n, const std::vector<Edge>& edges) {
                                                             prr::reference::OperationCounts*);
   const auto d = apsp(n, edges);
   const auto g = prr::CsrGraph::from_edges(n, edges);
-  for (const prr::Algorithm a : {prr::Algorithm::bulldoze}) {
+  for (const prr::Algorithm a : {prr::Algorithm::bulldoze, prr::Algorithm::double_pruned}) {
     const auto v = prr::apsp(g, a);
     CHECK(d.has_value() == v.has_value());
     if (d && v)
