@@ -18,7 +18,7 @@ Masuda ([arXiv:2612.10885](https://arxiv.org/abs/2612.10885)).
 ### The verified function
 
 ```c
-int64_t *prr_apsp(uint64_t n, uint64_t m, const uint64_t *off, const uint64_t *dst, const int64_t *wt);
+int64_t *prr_apsp(int64_t n, int64_t m, int64_t *off, int64_t *dst, int64_t *wt);
 // The Section 6 variants, with the same specification:
 int64_t *prr_bulldoze_apsp(/* same parameters */);
 int64_t *prr_double_pruned_apsp(/* same parameters */);
@@ -49,6 +49,11 @@ lemma apsp_result_iff:
 ```
 
 `δ s t` is the lexicographically least pair (length, number of edges) over all walks from `s` to `t`.
+
+For direct C calls, the input array assertions require separate whole allocations of
+`n + 1`, `m`, and `m` initialized 64-bit elements. Pass null for each zero-length array.
+The C++ binding copies the finalized CSR data into blocks of these exact lengths before
+each call, taking `O(n + m)` additional time and space.
 
 ### All the theorems
 
