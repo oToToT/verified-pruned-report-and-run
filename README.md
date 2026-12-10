@@ -22,7 +22,7 @@ int64_t *prr_apsp(uint64_t n, uint64_t m, const uint64_t *off, const uint64_t *d
 // The Section 6 variants, with the same specification:
 int64_t *prr_bulldoze_apsp(/* same parameters */);
 int64_t *prr_double_pruned_apsp(/* same parameters */);
-int64_t *prr_bulldoze_double_pruned_apsp(/* same parameters */);   // time bound 5100·… instead of 3100·…
+int64_t *prr_bulldoze_double_pruned_apsp(/* same parameters */);   // time bound 3600·… instead of 3100·…
 ```
 
 | | |
@@ -55,7 +55,7 @@ lemma apsp_result_iff:
 | Theorem | Level | Says |
 |---|---|---|
 | `apsp_impl_correct` | LLVM code | `prr_apsp` is correct and runs in `O(n(n+m))`, for signed 64-bit weights |
-| `bull_apsp_impl_correct`, `dp_apsp_impl_correct`, `bdp_apsp_impl_correct` | LLVM code | The three variant functions: the same specification, with the variant as the core (Bull+DP within `5100·(n+1)·(n+m+1)`) |
+| `bull_apsp_impl_correct`, `dp_apsp_impl_correct`, `bdp_apsp_impl_correct` | LLVM code | The three variant functions: the same specification, with the variant as the core (Bull+DP within `3600·(n+1)·(n+m+1)`) |
 | `prr_impl_correct`, `bull_impl_correct`, `dp_impl_correct`, `bdp_impl_correct` | LLVM code | The PR&R core and the three variant cores, for non-negative 64-bit weights |
 | `prr_correct`, `prr_weight_ops` | algorithm | PR&R computes `δ` and the shortest-path tree for **any** ordered weight type, using at most `n(n+m)` additions and `2n(n+m)+2nm` key comparisons |
 | `johnson_None`, `johnson_Some` | algorithm | Bellman–Ford + reweighting + PR&R detects negative cycles exactly, and otherwise returns `δ` |
@@ -134,33 +134,35 @@ Random graphs with weights in `0..1000`. Each figure is the median of 5 runs, in
 ### The Section 6 variants
 
 The setup follows the paper's Section 7: `G(n, ρn)` with `n = 2048` and weights in `1..10^9`. Each figure
-is the median of 4 graphs.
+is the mean of two runs, each the median of 4 graphs. Between the runs, single cells moved by up to 28%.
 
 ```mermaid
 xychart-beta
   title "Verified code, n = 2048, ρ = 4 (ms, lower is better)"
   x-axis ["PR&R", "Bulldoze", "Double-Pruned", "Bull+DP"]
   y-axis "ms" 0 --> 5000
-  bar [3817, 1363, 4439, 1826]
+  bar [3690, 1338, 4528, 1439]
 ```
 
 Each cell is **verified** / reference C++ (ms).
 
 |   ρ | PR&R | Bulldoze | Double-Pruned | Bull+DP | comparisons / n²: PR&R → Bull+DP (paper) |
 |----:|-----:|---------:|--------------:|--------:|------------------------------------------|
-| 1.5 |  **902** / 965 | **478** / 512 | **1252** / 1483 | **489** / 703 | 0.93 → 0.30 (0.89 → 0.30) |
-|   2 | **2284** / 2227 | **968** / 966 | **2125** / 2190 | **960** / 956 | 2.42 → 1.09 (2.44 → 1.08) |
-|   4 | **3817** / 3593 | **1363** / 1460 | **4439** / 4107 | **1826** / 1685 | 9.24 → 4.97 (9.22 → 5.04) |
-|   8 | **6284** / 5710 | **2267** / 2089 | **7842** / 7520 | **2558** / 2088 | 21.2 → 12.9 (21.2 → 12.6) |
+| 1.5 |  **935** / 913 | **450** / 489 | **1135** / 1149 | **472** / 496 | 0.93 → 0.30 (0.89 → 0.30) |
+|   2 | **1687** / 1714 | **735** / 796 | **2277** / 2178 | **905** / 910 | 2.42 → 1.09 (2.44 → 1.08) |
+|   4 | **3690** / 3315 | **1338** / 1326 | **4528** / 4530 | **1439** / 1311 | 9.24 → 4.97 (9.22 → 5.04) |
+|   8 | **5375** / 4297 | **1880** / 1830 | **5901** / 6331 | **1950** / 1933 | 21.2 → 12.9 (21.2 → 12.6) |
 
 * **The operation counts match the paper's Tables 1–2 within a few percent.**
-* **The verified variants run within about 10% of the reference C++**, like the verified PR&R.
-* **Bulldoze gives the real speed-up, 1.9–2.8×** over PR&R. It skips Report for most settlements, which
+* **The verified code runs within about 10% of the reference C++.** The one larger gap, PR&R at ρ = 8 (25%),
+  is noise: that code did not change, and its reference cell moved by 28% between the two runs.
+* **Bulldoze gives the real speed-up, 2.1–2.9×** over PR&R. It skips Report for most settlements, which
   saves the per-round scans.
-* **Double-Pruned is not faster** (up to 40% slower) despite doing fewer operations. Every report pays for `Try`: a
+* **Double-Pruned is not faster** (up to 35% slower) despite doing fewer operations. Every report pays for `Try`: a
   lookup, a cache check, and a wider key.
-* **Bull+DP does the fewest operations but is only about as fast as Bulldoze.** The operation count is not
-  what decides the wall-clock time.
+* **Bull+DP does the fewest operations but is only about as fast as Bulldoze** (4–23% slower). The operation
+  count is not what decides the wall-clock time. Its step used to make three passes over the out-edges and
+  was up to 34% slower than Bulldoze. It now makes one pass, like the reference.
 
 ---
 
@@ -216,7 +218,7 @@ flowchart LR
   bounded by the shortest settled list, which grows every round. The potential gains a term
   `Σ_s (n − |L[s]|)·deg(s)` that pays for the edges a Bulldoze step re-examines.
 * The LLVM Double-Pruned adds an `n×n` array for the stored predecessors and an `m` array for the edge
-  caches. Bull+DP reuses both implementations; its step makes three passes over the out-edges.
+  caches. Bull+DP reuses both implementations; its step makes one pass over the out-edges.
 
 [`docs/proof-design.md`](docs/proof-design.md) has the details.
 

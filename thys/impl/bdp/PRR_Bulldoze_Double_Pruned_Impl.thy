@@ -5,12 +5,12 @@ begin
 
 text \<open>
   The arrays of the Double-Pruned implementation and the finished flags of the Bulldoze
-  implementation. A Bulldoze step makes three passes over the out-edges of \<open>s\<close>: the pass
-  of the Bulldoze implementation advances the pointers, a second pass relaxes the edges
-  behind the Found candidates (\<open>guarded_relax_dp\<close>), and a second run of the first pass,
-  which no longer moves any pointer, compares the candidates on the relaxed distances.
-  Report-and-Run uses the Report of the Double-Pruned implementation for the active
-  sources.
+  implementation. A Bulldoze step makes one pass over the out-edges of \<open>s\<close>: for each edge
+  it advances the pointer, relaxes the edge behind the Found candidate
+  (\<open>guarded_relax_dp\<close>), and compares the candidate with the best one so far. The
+  relaxation of an edge changes only the entry of its own candidate, and only downwards,
+  so the comparisons made before it stay valid. Report-and-Run uses the Report of the
+  Double-Pruned implementation for the active sources.
 \<close>
 
 subsection \<open>Programs\<close>
@@ -29,20 +29,27 @@ definition grelax_try :: "nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> 
          cA \<leftarrow> mop_array_upd cA j k;
          RETURNT (mem, cA) }) }) }"
 
-definition grelax_body :: "nat \<Rightarrow> nat \<Rightarrow> nat \<times> nat list \<times> nat list \<Rightarrow> (nat \<times> nat list \<times> nat list, ecost) nrest" where
-  "grelax_body n s st = (case st of (j, mem, cA) \<Rightarrow> doN {
-     u \<leftarrow> read_target mem j;
-     p \<leftarrow> read_edge_pointer mem j;
+text \<open>The guarded relaxation for the out-edge \<open>j = (s,u)\<close> of \<open>s\<close>, whose pointer is \<open>p\<close>.\<close>
+definition grelax_at :: "nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> nat list \<Rightarrow> nat list \<Rightarrow> (nat list \<times> nat list, ecost) nrest" where
+  "grelax_at n s j u p mem cA = doN {
      len \<leftarrow> read_settled_order_length mem u;
      f \<leftarrow> less_op p len;
-     (mem, cA) \<leftarrow> MIf f (doN {
+     MIf f (doN {
          v \<leftarrow> read_settled_order n mem u p;
          e \<leftarrow> eq_op v u;
          MIf e (doN { w \<leftarrow> read_weight mem j; grelax_try n s j mem cA s v w })
            (doN { x \<leftarrow> read_parent n mem u v; w \<leftarrow> dist_weight n mem u x v; grelax_try n s j mem cA x v w }) })
-       (RETURNT (mem, cA));
+       (RETURNT (mem, cA)) }"
+
+text \<open>One out-edge \<open>j\<close> of \<open>s\<close> in a Bulldoze step: advance, relax, compare.\<close>
+definition bdp_edge_body :: "nat \<Rightarrow> nat list \<Rightarrow> nat \<Rightarrow> nat \<times> bool \<times> nat \<times> nat \<times> nat \<times> nat list \<times> nat list
+    \<Rightarrow> (nat \<times> bool \<times> nat \<times> nat \<times> nat \<times> nat list \<times> nat list, ecost) nrest" where
+  "bdp_edge_body n finA s st = (case st of (j, blk, c, kd, kh, mem, cA) \<Rightarrow> doN {
+     (u, p, mem) \<leftarrow> bull_advance n mem s j;
+     (mem, cA) \<leftarrow> grelax_at n s j u p mem cA;
+     (blk, c, kd, kh) \<leftarrow> bull_consider n finA mem s u p (blk, c, kd, kh);
      j \<leftarrow> add_op j 1;
-     RETURNT (j, mem, cA) })"
+     RETURNT (j, blk, c, kd, kh, mem, cA) })"
 
 text \<open>A Bulldoze step. The result is 0 (Settled), 1 (Blocked) or 2 (Finished).\<close>
 definition bdp_step_prog :: "nat \<Rightarrow> nat list \<Rightarrow> nat \<Rightarrow> dp_arrays \<Rightarrow> (dp_arrays \<times> nat, ecost) nrest" where
@@ -50,11 +57,8 @@ definition bdp_step_prog :: "nat \<Rightarrow> nat list \<Rightarrow> nat \<Righ
      lo \<leftarrow> read_offset mem s;
      s1 \<leftarrow> add_op s 1;
      hi \<leftarrow> read_offset mem s1;
-     (j, b0, c0, d0, h0, mem) \<leftarrow> monadic_WHILEIT (\<lambda>_. True) (\<lambda>(j, blk, c, kd, kh, mem). less_op j hi) (bull_edge_body n finA s)
-       (lo, False, 0, 0, 0, mem);
-     (j, mem, cA) \<leftarrow> monadic_WHILEIT (\<lambda>_. True) (\<lambda>(j, mem, cA). less_op j hi) (grelax_body n s) (lo, mem, cA);
-     (j, blk, c, kd, kh, mem) \<leftarrow> monadic_WHILEIT (\<lambda>_. True) (\<lambda>(j, blk, c, kd, kh, mem). less_op j hi) (bull_edge_body n finA s)
-       (lo, False, 0, 0, 0, mem);
+     (j, blk, c, kd, kh, mem, cA) \<leftarrow> monadic_WHILEIT (\<lambda>_. True) (\<lambda>(j, blk, c, kd, kh, mem, cA). less_op j hi)
+       (bdp_edge_body n finA s) (lo, False, 0, 0, 0, mem, cA);
      MIf blk (RETURNT ((mem, spA, cA), 1)) (doN {
        z \<leftarrow> eq_op c 0;
        MIf z (RETURNT ((mem, spA, cA), 2)) (doN {
@@ -144,7 +148,7 @@ definition bdp_prog :: "nat \<Rightarrow> nat \<Rightarrow> nat list \<Rightarro
      ((mem, spA, cA), finA) \<leftarrow> bdp_rounds_prog n (mem, spA, cA) finA;
      RETURNT mem }"
 
-sepref_register grelax_try grelax_body bdp_step_prog bdp_source_cond bdp_source_body bdp_source_prog bdp_phase_body bdp_phase_prog
+sepref_register grelax_try grelax_at bdp_edge_body bdp_step_prog bdp_source_cond bdp_source_body bdp_source_prog bdp_phase_body bdp_phase_prog
   run_on_dp_body run_on_dp_prog run_on_dp_arrays bdp_rr_prog bdp_rounds_body bdp_rounds_prog bdp_prog
 
 sepref_def grelax_try_impl is "uncurry7 grelax_try"
@@ -153,10 +157,17 @@ sepref_def grelax_try_impl is "uncurry7 grelax_try"
   unfolding grelax_try_def arith_defs nres_acost_bind_assoc
   apply (annot_snat_const "TYPE(64)")? by sepref
 
-sepref_def grelax_body_impl is "uncurry2 grelax_body"
-  :: "nat64_assn\<^sup>k *\<^sub>a nat64_assn\<^sup>k *\<^sub>a (nat64_assn \<times>\<^sub>a nat64_array_assn \<times>\<^sub>a nat64_array_assn)\<^sup>d
-      \<rightarrow>\<^sub>a nat64_assn \<times>\<^sub>a nat64_array_assn \<times>\<^sub>a nat64_array_assn"
-  unfolding grelax_body_def arith_defs nres_acost_bind_assoc
+sepref_def grelax_at_impl is "uncurry6 grelax_at"
+  :: "nat64_assn\<^sup>k *\<^sub>a nat64_assn\<^sup>k *\<^sub>a nat64_assn\<^sup>k *\<^sub>a nat64_assn\<^sup>k *\<^sub>a nat64_assn\<^sup>k
+      *\<^sub>a nat64_array_assn\<^sup>d *\<^sub>a nat64_array_assn\<^sup>d \<rightarrow>\<^sub>a nat64_array_assn \<times>\<^sub>a nat64_array_assn"
+  unfolding grelax_at_def arith_defs nres_acost_bind_assoc
+  apply (annot_snat_const "TYPE(64)")? by sepref
+
+sepref_def bdp_edge_body_impl is "uncurry3 bdp_edge_body"
+  :: "nat64_assn\<^sup>k *\<^sub>a nat64_array_assn\<^sup>k *\<^sub>a nat64_assn\<^sup>k
+      *\<^sub>a (nat64_assn \<times>\<^sub>a bool1_assn \<times>\<^sub>a nat64_assn \<times>\<^sub>a nat64_assn \<times>\<^sub>a nat64_assn \<times>\<^sub>a nat64_array_assn \<times>\<^sub>a nat64_array_assn)\<^sup>d
+      \<rightarrow>\<^sub>a nat64_assn \<times>\<^sub>a bool1_assn \<times>\<^sub>a nat64_assn \<times>\<^sub>a nat64_assn \<times>\<^sub>a nat64_assn \<times>\<^sub>a nat64_array_assn \<times>\<^sub>a nat64_array_assn"
+  unfolding bdp_edge_body_def arith_defs nres_acost_bind_assoc
   apply (annot_snat_const "TYPE(64)")? by sepref
 
 sepref_def bdp_step_impl is "uncurry3 bdp_step_prog"
@@ -244,11 +255,11 @@ lemma grelax_try_spec:
   apply (all \<open>(post' simps: assms beta_def cache_of_Suc)?\<close>)
   done
 
-lemma grelax_body_spec:
+lemma grelax_at_spec:
   assumes W: "wf_dp (mem, spA, cA)" and s: "s < n" and j: "off ! s \<le> j" "j < off ! Suc s"
     and I: "inv_rows_dp (beta (mem, spA, cA))"
-  shows "grelax_body n s (j, mem, cA) \<le> SPEC (\<lambda>(j', r, cA'). j' = Suc j \<and> wf_dp (r, spA, cA')
-      \<and> beta (r, spA, cA') = guarded_relax_dp s j (beta (mem, spA, cA))) (\<lambda>_. each_operation 290)"
+  shows "grelax_at n s j (dst ! j) (edge_pointer (alpha mem) j) mem cA \<le> SPEC (\<lambda>(r, cA'). wf_dp (r, spA, cA')
+      \<and> beta (r, spA, cA') = guarded_relax_dp s j (beta (mem, spA, cA))) (\<lambda>_. each_operation 270)"
 proof -
   have jm: "j < m'" and esj: "es' ! j = (s, dst ! j)" using edge_in_out[OF s j] by auto
   define u where "u = dst ! j"
@@ -332,8 +343,8 @@ proof -
     case False
     note G = GE(1)[OF False, unfolded v0_def p0_def]
     show ?thesis
-      unfolding grelax_body_def SPEC_def prod.case less_op_def
-      apply (spec_vcg rules: read_write_rules gwp_SPEC_final[OF add_op_spec])
+      unfolding grelax_at_def SPEC_def prod.case less_op_def
+      apply (spec_vcg rules: read_write_rules)
       using W0 W s jm un[unfolded u_def] j1 False apply (all \<open>(not_cost, (simp add: p0_def; fail))?\<close>)
       apply (all \<open>(post' simps: G False[unfolded p0_def])?\<close>)
       done
@@ -351,8 +362,8 @@ proof -
       note facts = True[unfolded p0_def] True'[unfolded v0_def p0_def] vn[unfolded v0_def p0_def]
         E[unfolded v0_def p0_def] D[unfolded v0_def p0_def]
       show ?thesis
-        unfolding grelax_body_def SPEC_def prod.case less_op_def
-        apply (spec_vcg rules: read_write_rules gwp_SPEC_final[OF eq_op_spec] gwp_SPEC_final[OF grelax_try_spec] gwp_SPEC_final[OF add_op_spec])
+        unfolding grelax_at_def SPEC_def prod.case less_op_def
+        apply (spec_vcg rules: read_write_rules gwp_SPEC_final[OF eq_op_spec] gwp_SPEC_final[OF grelax_try_spec])
         using W0 W s jm un[unfolded u_def] j1 facts apply (all \<open>(not_cost, (simp; fail))?\<close>)
         apply (all \<open>(post' simps: G facts)?\<close>)
         apply (all \<open>(simp add: G facts; fail)?\<close>)
@@ -372,9 +383,9 @@ proof -
       note facts = True[unfolded p0_def] False[unfolded v0_def p0_def] vn[unfolded v0_def p0_def]
         FF[unfolded x0_def v0_def p0_def] D[unfolded x0_def v0_def p0_def]
       show ?thesis
-        unfolding grelax_body_def SPEC_def prod.case less_op_def
+        unfolding grelax_at_def SPEC_def prod.case less_op_def
         apply (spec_vcg rules: read_write_rules gwp_SPEC_final[OF eq_op_spec] gwp_SPEC_final[OF dist_weight_spec]
-            gwp_SPEC_final[OF grelax_try_spec] gwp_SPEC_final[OF add_op_spec])
+            gwp_SPEC_final[OF grelax_try_spec])
         using W0 W s jm un[unfolded u_def] j1 facts apply (all \<open>(not_cost, (simp; fail))?\<close>)
         apply (all \<open>(post' simps: G facts)?\<close>)
         apply (all \<open>(simp add: G facts; fail)?\<close>)
@@ -384,79 +395,452 @@ proof -
   qed
 qed
 
-lemma grelax_loop_spec:
-  assumes W: "wf_dp (mem, spA, cA)" and I: "inv_rows_dp (beta (mem, spA, cA))" and O: "inv_orders st"
-    and RF: "relaxed_from s st (beta (mem, spA, cA))" and s: "s < n" and lo: "lo = off ! s" and hi: "hi = off ! Suc s"
-  shows "monadic_WHILEIT (\<lambda>_. True) (\<lambda>(j, mem, cA). less_op j hi) (grelax_body n s) (lo, mem, cA)
-    \<le> SPEC (\<lambda>(j, r, cA'). wf_dp (r, spA, cA') \<and> beta (r, spA, cA') = fold (guarded_relax_dp s) (out_edges s) (beta (mem, spA, cA)))
-       (\<lambda>_. each_operation (293 * out_degree s + 3))"
+lemma grelax_at_spec':
+  assumes W: "wf_dp (mem, spA, cA)" and s: "s < n" and j: "off ! s \<le> j" "j < off ! Suc s"
+    and I: "inv_rows_dp (beta (mem, spA, cA))" and u: "u = dst ! j" and p: "p = edge_pointer (alpha mem) j"
+  shows "grelax_at n s j u p mem cA \<le> SPEC (\<lambda>(r, cA'). wf_dp (r, spA, cA')
+      \<and> beta (r, spA, cA') = guarded_relax_dp s j (beta (mem, spA, cA))) (\<lambda>_. each_operation 270)"
+  using grelax_at_spec[OF W s j I] u p by simp
+
+subsubsection \<open>One pass over the out-edges\<close>
+
+text \<open>The state in the middle of the pass: the pointers \<open>P\<close>, the rest from \<open>X\<close>.\<close>
+definition with_ptr :: "(nat \<Rightarrow> nat) \<Rightarrow> nat dp_state \<Rightarrow> nat dp_state" where
+  "with_ptr P X = ((fst X)\<lparr>edge_pointer := P\<rparr>, snd X)"
+
+lemma with_ptr_simps[simp]:
+  "settled (fst (with_ptr P X)) = settled (fst X)" "settled_order (fst (with_ptr P X)) = settled_order (fst X)"
+  "distance (fst (with_ptr P X)) = distance (fst X)" "edge_pointer (fst (with_ptr P X)) = P" "snd (with_ptr P X) = snd X"
+  by (simp_all add: with_ptr_def)
+
+lemma with_ptr_same: "with_ptr (edge_pointer (fst X)) X = X"
+  by (simp add: with_ptr_def)
+
+lemma relax_with_ptr: "relax s x v (st\<lparr>edge_pointer := P\<rparr>) = (relax s x v st)\<lparr>edge_pointer := P\<rparr>"
+  by (simp add: relax_def Let_def)
+
+lemma guarded_relax_with_ptr:
+  assumes "P e = edge_pointer (fst X) e"
+  shows "guarded_relax_dp s e (with_ptr P X) = with_ptr P (guarded_relax_dp s e X)"
+  using assms by (cases X) (auto simp: guarded_relax_dp_def with_ptr_def edge_found_def edge_candidate_def relax_with_ptr Let_def)
+
+lemma with_ptr_inv:
+  assumes I: "inv_rows_dp X"
+    and P: "\<And>e. e < m' \<Longrightarrow> P e \<le> length (settled_order (fst X) (snd (es' ! e)))
+       \<and> (\<forall>j<P e. settled (fst X) (fst (es' ! e)) (settled_order (fst X) (snd (es' ! e)) ! j))"
+  shows "inv_rows_dp (with_ptr P X)"
 proof -
+  have row: "inv_row_dp (with_ptr P X) v \<longleftrightarrow> inv_row_dp X v" for v
+    unfolding inv_row_dp_def inv_settled_order_def inv_distance_dp_def inv_stack_dp_def Let_def with_ptr_def fst_conv snd_conv
+    by simp
+  have C: "inv_cache (with_ptr P X) \<longleftrightarrow> inv_cache X"
+    unfolding inv_cache_def Let_def with_ptr_def fst_conv snd_conv by simp
+  show ?thesis using I row C P
+    by (simp add: inv_rows_dp_def with_ptr_def inv_sources_via_def inv_outside_def inv_edge_pointer_def)
+qed
+
+text \<open>A guarded relaxation for the edge \<open>e\<close> changes only the entry of its candidate, and
+  only downwards.\<close>
+lemma guarded_relax_entry:
+  fixes s e :: nat and X :: "nat dp_state"
+  defines "G \<equiv> \<lambda>X. fst (guarded_relax_dp s e X)"
+  shows "settled_order (G X) = settled_order (fst X)" "edge_pointer (G X) = edge_pointer (fst X)"
+    "\<And>w. w \<noteq> edge_candidate (fst X) e \<Longrightarrow> distance (G X) s w = distance (fst X) s w"
+    "\<not> edge_found (fst X) e \<Longrightarrow> distance (G X) s = distance (fst X) s"
+    "distance (fst X) s (edge_candidate (fst X) e) \<noteq> None \<Longrightarrow> distance (G X) s (edge_candidate (fst X) e) \<noteq> None
+       \<and> the (distance (G X) s (edge_candidate (fst X) e)) \<le> the (distance (fst X) s (edge_candidate (fst X) e))"
+proof -
+  show "settled_order (G X) = settled_order (fst X)" "edge_pointer (G X) = edge_pointer (fst X)"
+    by (simp_all add: G_def guarded_relax_frame)
+  show "\<And>w. w \<noteq> edge_candidate (fst X) e \<Longrightarrow> distance (G X) s w = distance (fst X) s w"
+  proof -
+    fix w assume w: "w \<noteq> edge_candidate (fst X) e"
+    show "distance (G X) s w = distance (fst X) s w"
+    proof (cases rule: guarded_relax_cases[of s e X])
+      case skip then show ?thesis by (simp add: G_def)
+    next
+      case (relax x v)
+      have "entry (relax s x v (fst X)) s w = entry (fst X) s w" using relax_dp_other[of w v s s x "fst X"] w relax(3) by simp
+      then show ?thesis using relax(1) by (simp add: G_def)
+    qed
+  qed
+  show "\<not> edge_found (fst X) e \<Longrightarrow> distance (G X) s = distance (fst X) s"
+    by (cases rule: guarded_relax_cases[of s e X]) (simp_all add: G_def)
+  show "distance (fst X) s (edge_candidate (fst X) e) \<noteq> None \<Longrightarrow> distance (G X) s (edge_candidate (fst X) e) \<noteq> None
+       \<and> the (distance (G X) s (edge_candidate (fst X) e)) \<le> the (distance (fst X) s (edge_candidate (fst X) e))"
+  proof (cases rule: guarded_relax_cases[of s e X])
+    case skip then show "distance (fst X) s (edge_candidate (fst X) e) \<noteq> None \<Longrightarrow> ?thesis" by (simp add: G_def)
+  next
+    case (relax x v)
+    assume D: "distance (fst X) s (edge_candidate (fst X) e) \<noteq> None"
+    show ?thesis
+    proof (cases "settled (fst X) s v")
+      case True
+      then have "relax s x v (fst X) = fst X" by (simp add: relax_def)
+      then show ?thesis using relax(1) D by (simp add: G_def)
+    next
+      case False
+      note RE = relax_dp_entry[OF False, where x = x]
+      have "(the (distance (relax s x v (fst X)) s v), parent (relax s x v (fst X)) s v) \<le> (the (distance (fst X) s v), parent (fst X) s v)"
+        using RE(3) D relax(3) by simp
+      then have "the (distance (relax s x v (fst X)) s v) \<le> the (distance (fst X) s v)" by (auto simp: less_eq_prod_simp)
+      then show ?thesis using RE(1) relax(1,3) by (simp add: G_def)
+    qed
+  qed
+qed
+
+lemma Min_image_insert_le:
+  fixes f g :: "'a \<Rightarrow> 'b::linorder"
+  assumes C: "finite C" "C \<noteq> {}" and eq: "\<And>w. w \<in> C \<Longrightarrow> w \<noteq> v \<Longrightarrow> g w = f w" and le: "v \<in> C \<Longrightarrow> g v \<le> f v"
+  shows "Min (g ` insert v C) = min (g v) (Min (f ` C))"
+proof (rule Min_eqI)
+  show "finite (g ` insert v C)" using C(1) by simp
+  have M: "Min (f ` C) \<in> f ` C" "\<And>w. w \<in> C \<Longrightarrow> Min (f ` C) \<le> f w" using C by simp_all
+  show "min (g v) (Min (f ` C)) \<le> y" if "y \<in> g ` insert v C" for y
+  proof -
+    from that obtain w where w: "y = g w" "w \<in> insert v C" by (rule imageE)
+    show ?thesis
+    proof (cases "w = v")
+      case True then show ?thesis using w by simp
+    next
+      case False
+      then have "w \<in> C" "g w = f w" using w(2) eq by auto
+      then show ?thesis using M(2) w(1) by (metis min.coboundedI2)
+    qed
+  qed
+  show "min (g v) (Min (f ` C)) \<in> g ` insert v C"
+  proof (cases "g v \<le> Min (f ` C)")
+    case True then show ?thesis by (simp add: min_def)
+  next
+    case False
+    obtain w where w: "w \<in> C" "Min (f ` C) = f w" using M(1) by blast
+    have wv: "w \<noteq> v"
+    proof
+      assume "w = v"
+      then have "g v \<le> Min (f ` C)" using le w by simp
+      then show False using False by simp
+    qed
+    have "min (g v) (Min (f ` C)) = g w" using False eq[OF w(1) wv] w(2) by (simp add: min_def)
+    then show ?thesis using w(1) by blast
+  qed
+qed
+
+text \<open>What the comparisons have found after the edges \<open>l\<close>, judged on the distances of \<open>Y\<close>.\<close>
+definition acc_ok :: "(nat \<Rightarrow> bool) \<Rightarrow> nat prr_state \<Rightarrow> nat \<Rightarrow> nat list \<Rightarrow> bool \<times> nat \<times> nat \<times> nat \<Rightarrow> bool" where
+  "acc_ok fin Y s l b \<longleftrightarrow> (case b of (blk, c, kd, kh) \<Rightarrow> blk = (\<exists>e\<in>set l. edge_blocked fin Y e)
+     \<and> (c = 0 \<longleftrightarrow> cands Y s l = {})
+     \<and> (cands Y s l \<noteq> {} \<longrightarrow> (c, kd, kh) = (Suc (snd (Min ((\<lambda>v. (the (distance Y s v), v)) ` cands Y s l))),
+          fst (Min ((\<lambda>v. (the (distance Y s v), v)) ` cands Y s l)))))"
+
+lemma acc_ok_Nil: "acc_ok fin Y s [] (False, 0, 0, 0)"
+  by (simp add: acc_ok_def cands_def)
+
+lemma acc_ok_step:
+  assumes A: "acc_ok fin Y s l b" and e: "e \<in> set (out_edges s)"
+    and so: "settled_order Y' = settled_order Y" and ep: "edge_pointer Y' = edge_pointer Y"
+    and other: "\<And>w. w \<noteq> edge_candidate Y e \<Longrightarrow> distance Y' s w = distance Y s w"
+    and nf: "\<not> edge_found Y e \<Longrightarrow> distance Y' s = distance Y s"
+    and cv: "distance Y s (edge_candidate Y e) \<noteq> None \<Longrightarrow> distance Y' s (edge_candidate Y e) \<noteq> None
+        \<and> the (distance Y' s (edge_candidate Y e)) \<le> the (distance Y s (edge_candidate Y e))"
+  shows "acc_ok fin Y' s (l @ [e]) (edge_outcome Y' fin s (dst ! e) (edge_pointer Y' e) b)"
+proof -
+  have ee: "es' ! e = (s, dst ! e)" using out_edge_nth[OF e] by simp
+  define v where "v = edge_candidate Y e"
+  define key where "key = (\<lambda>v. (the (distance Y s v), v))"
+  define key' where "key' = (\<lambda>v. (the (distance Y' s v), v))"
+  have fY: "edge_found Y' = edge_found Y" "edge_candidate Y' = edge_candidate Y" "edge_blocked fin Y' = edge_blocked fin Y"
+    using so ep by (simp_all add: fun_eq_iff edge_found_def edge_candidate_def edge_blocked_def)
+  obtain blk c kd kh where B: "b = (blk, c, kd, kh)" by (cases b)
+  have AA: "blk = (\<exists>e\<in>set l. edge_blocked fin Y e)" "c = 0 \<longleftrightarrow> cands Y s l = {}"
+    "cands Y s l \<noteq> {} \<Longrightarrow> (c, kd, kh) = (Suc (snd (Min (key ` cands Y s l))), fst (Min (key ` cands Y s l)))"
+    using A by (simp_all add: acc_ok_def B key_def)
+  define p where "p = edge_pointer Y e"
+  have found: "edge_found Y e \<longleftrightarrow> p < length (settled_order Y' (dst ! e))" "v = settled_order Y' (dst ! e) ! p"
+    using so by (simp_all add: edge_found_def edge_candidate_def ee p_def v_def)
+  have blocked: "edge_blocked fin Y e \<longleftrightarrow> \<not> edge_found Y e \<and> dst ! e \<noteq> s \<and> \<not> fin (dst ! e)"
+    by (simp add: edge_blocked_def ee)
+  have pe: "edge_pointer Y' e = p" using ep by (simp add: p_def)
+  have finK: "finite (cands Y s l)"
+  proof -
+    have "cands Y s l \<subseteq> edge_candidate Y ` set l" by (auto simp: cands_def)
+    then show ?thesis by (rule finite_subset) simp
+  qed
+  have dd: "\<And>w. distance Y s w \<noteq> None \<Longrightarrow> distance Y' s w \<noteq> None"
+  proof -
+    fix w assume "distance Y s w \<noteq> None"
+    then show "distance Y' s w \<noteq> None" using other[of w] cv by (cases "w = edge_candidate Y e") auto
+  qed
+  have dd2: "\<And>w. distance Y' s w \<noteq> None \<Longrightarrow> distance Y s w = None \<Longrightarrow> w = v \<and> edge_found Y e"
+  proof -
+    fix w assume a: "distance Y' s w \<noteq> None" "distance Y s w = None"
+    have "w = v"
+    proof (rule ccontr)
+      assume "w \<noteq> v"
+      then show False using other[of w] a by (simp add: v_def)
+    qed
+    moreover have "edge_found Y e"
+    proof (rule ccontr)
+      assume "\<not> edge_found Y e"
+      then show False using nf a by simp
+    qed
+    ultimately show "w = v \<and> edge_found Y e" by simp
+  qed
+  have K: "cands Y' s (l @ [e]) = cands Y s l \<union> (if edge_found Y e \<and> distance Y' s v \<noteq> None then {v} else {})"
+  proof (intro equalityI subsetI)
+    fix w assume "w \<in> cands Y' s (l @ [e])"
+    then obtain e' where e': "e' \<in> set (l @ [e])" "edge_found Y e'" "w = edge_candidate Y e'" "distance Y' s w \<noteq> None"
+      by (auto simp: cands_def fY)
+    show "w \<in> cands Y s l \<union> (if edge_found Y e \<and> distance Y' s v \<noteq> None then {v} else {})"
+    proof (cases "distance Y s w = None")
+      case True
+      then have "w = v \<and> edge_found Y e" using dd2 e'(4) by blast
+      then show ?thesis using e'(4) by auto
+    next
+      case False
+      show ?thesis
+      proof (cases "e' = e")
+        case True
+        then show ?thesis using e' by (simp add: v_def)
+      next
+        case ne: False
+        then have "e' \<in> set l" using e'(1) by simp
+        then have "w \<in> cands Y s l" using e' False by (auto simp: cands_def)
+        then show ?thesis by simp
+      qed
+    qed
+  next
+    fix w assume w: "w \<in> cands Y s l \<union> (if edge_found Y e \<and> distance Y' s v \<noteq> None then {v} else {})"
+    show "w \<in> cands Y' s (l @ [e])"
+    proof (cases "w \<in> cands Y s l")
+      case True
+      then obtain e' where e': "e' \<in> set l" "edge_found Y e'" "w = edge_candidate Y e'" "distance Y s w \<noteq> None"
+        by (auto simp: cands_def)
+      have "distance Y' s w \<noteq> None" using dd[OF e'(4)] .
+      then show ?thesis using e' by (auto simp: cands_def fY)
+    next
+      case False
+      then have "w = v" "edge_found Y e" "distance Y' s v \<noteq> None" using w by (auto split: if_splits)
+      then show ?thesis by (auto simp: cands_def fY v_def)
+    qed
+  qed
+  have EO: "edge_outcome Y' fin s (dst ! e) (edge_pointer Y' e) b = (if edge_found Y e then
+      (if distance Y' s v = None then b else (blk, best_upd (c, kd, kh) v (the (distance Y' s v))))
+      else (blk \<or> dst ! e \<noteq> s \<and> \<not> fin (dst ! e), c, kd, kh))"
+    using found by (simp add: edge_outcome_def B pe)
+  have R1: "fst (edge_outcome Y' fin s (dst ! e) (edge_pointer Y' e) b) = (\<exists>e\<in>set (l @ [e]). edge_blocked fin Y' e)"
+    unfolding EO using AA(1) blocked by (auto simp: fY(3) B)
+  have R23: "(fst (snd (edge_outcome Y' fin s (dst ! e) (edge_pointer Y' e) b)) = 0 \<longleftrightarrow> cands Y' s (l @ [e]) = {})
+    \<and> (cands Y' s (l @ [e]) \<noteq> {} \<longrightarrow> snd (edge_outcome Y' fin s (dst ! e) (edge_pointer Y' e) b)
+        = (Suc (snd (Min (key' ` cands Y' s (l @ [e])))), fst (Min (key' ` cands Y' s (l @ [e])))))"
+  proof (cases "edge_found Y e \<and> distance Y' s v \<noteq> None")
+    case False
+    have Kl: "cands Y' s (l @ [e]) = cands Y s l" using K False by auto
+    have so': "snd (edge_outcome Y' fin s (dst ! e) (edge_pointer Y' e) b) = (c, kd, kh)" unfolding EO using False by (auto simp: B)
+    have kk: "key' ` cands Y s l = key ` cands Y s l"
+    proof (rule image_cong[OF HOL.refl])
+      fix w assume wC: "w \<in> cands Y s l"
+      then have Dw: "distance Y s w \<noteq> None" by (auto simp: cands_def)
+      show "key' w = key w"
+      proof (cases "edge_found Y e")
+        case True
+        then have "distance Y' s v = None" using False by simp
+        then have "distance Y s v = None" using dd by blast
+        then have "w \<noteq> v" using Dw by auto
+        then show ?thesis using other[of w] by (simp add: key_def key'_def v_def)
+      next
+        case False
+        then show ?thesis using nf by (simp add: key_def key'_def)
+      qed
+    qed
+    show ?thesis unfolding Kl so' kk using AA(2,3) by simp
+  next
+    case True
+    have Kv: "cands Y' s (l @ [e]) = insert v (cands Y s l)" using K True by simp
+    have eo: "snd (edge_outcome Y' fin s (dst ! e) (edge_pointer Y' e) b) = best_upd (c, kd, kh) v (the (distance Y' s v))"
+      unfolding EO using True by auto
+    show ?thesis
+    proof (cases "cands Y s l = {}")
+      case True
+      then have "c = 0" using AA(2) by simp
+      then show ?thesis unfolding eo Kv using True by (simp add: best_upd_def key'_def)
+    next
+      case ne: False
+      define M where "M = Min (key ` cands Y s l)"
+      have cM: "(c, kd, kh) = (Suc (snd M), fst M)" using AA(3)[OF ne] by (simp add: M_def)
+      have Mins: "Min (key' ` insert v (cands Y s l)) = min (key' v) M" unfolding M_def
+      proof (rule Min_image_insert_le[OF finK ne])
+        fix w assume "w \<in> cands Y s l" "w \<noteq> v"
+        then show "key' w = key w" using other[of w] by (simp add: key_def key'_def v_def)
+      next
+        assume "v \<in> cands Y s l"
+        then have "distance Y s v \<noteq> None" by (auto simp: cands_def)
+        then have "the (distance Y' s v) \<le> the (distance Y s v)" using cv by (simp add: v_def)
+        then show "key' v \<le> key v" by (simp add: key_def key'_def less_eq_prod_simp)
+      qed
+      have kv: "key' v = (the (distance Y' s v), v)" by (simp add: key'_def)
+      show ?thesis unfolding eo Kv Mins
+        using cM kv by (cases M) (auto simp: best_upd_def min_def not_less dest: antisym)
+    qed
+  qed
+  show ?thesis
+    using R1 R23 by (cases "edge_outcome Y' fin s (dst ! e) (edge_pointer Y' e) b") (simp add: acc_ok_def key'_def)
+qed
+
+lemma bdp_edge_body_spec:
+  assumes W: "wf_dp (mem, spA, cA)" and s: "s < n" and j: "off ! s \<le> j" "j < off ! Suc s"
+    and P: "inv_edge_pointer (alpha mem)" and F: "length finA = n"
+    and I': "inv_rows_dp (advance_edge j (alpha mem), \<lparr>stack_pred = sp_of spA, cache = cache_of cA\<rparr>)"
+  shows "bdp_edge_body n finA s (j, blk, c, kd, kh, mem, cA) \<le> SPEC (\<lambda>(j', blk', c', kd', kh', r, cA'). j' = Suc j
+       \<and> wf_dp (r, spA, cA')
+       \<and> beta (r, spA, cA') = guarded_relax_dp s j (advance_edge j (alpha mem), \<lparr>stack_pred = sp_of spA, cache = cache_of cA\<rparr>)
+       \<and> (blk', c', kd', kh') = edge_outcome (alpha r) (fin_of finA) s (dst ! j) (edge_pointer (advance_edge j (alpha mem)) j) (blk, c, kd, kh))
+     (\<lambda>_. each_operation (40 * (edge_pointer (advance_edge j (alpha mem)) j - edge_pointer (alpha mem) j) + 430))"
+proof -
+  have jm: "j < m'" using edge_in_out[OF s j] by auto
+  have u: "dst ! j < n" "dst ! j < length finA" using dst_V[OF jm] F by auto
+  have jM: "j + 1 < word_bound" using jm m_lt by linarith
+  have W0: "well_formed_memory mem" using W by (simp add: wf_dp_def)
+  have WL: "length spA = n * n" "length cA = m'" using W by (simp_all add: wf_dp_def)
+  have bA: "\<And>r. alpha r = advance_edge j (alpha mem) \<Longrightarrow> beta (r, spA, cA)
+      = (advance_edge j (alpha mem), \<lparr>stack_pred = sp_of spA, cache = cache_of cA\<rparr>)" by (simp add: beta_def)
+  have Ir: "\<And>r. alpha r = advance_edge j (alpha mem) \<Longrightarrow> inv_rows_dp (beta (r, spA, cA))"
+    using I' by (simp add: beta_def)
+  show ?thesis
+    unfolding bdp_edge_body_def SPEC_def arith_defs
+    apply (spec_vcg rules: gwp_SPEC_final[OF bull_advance_spec] gwp_SPEC_final[OF grelax_at_spec'[where spA = spA]]
+        gwp_SPEC_final[OF bull_consider_spec] gwp_case_prod)
+    using W0 WL s j P u jM Ir apply (all \<open>(not_cost, (simp add: wf_dp_def; fail))?\<close>)
+    apply (all \<open>(post' simps: wf_dp_def bA)?\<close>)
+    done
+qed
+
+lemma bdp_edge_loop_spec:
+  assumes W: "wf_dp (mem, spA, cA)" and I: "inv_rows_dp (beta (mem, spA, cA))" and s: "s < n" and L: "length finA = n"
+    and lo: "lo = off ! s" and hi: "hi = off ! Suc s"
+  defines "X1 \<equiv> fold (guarded_relax_dp s) (out_edges s) (advanced_dp s (beta (mem, spA, cA)))"
+  shows "monadic_WHILEIT (\<lambda>_. True) (\<lambda>(j, blk, c, kd, kh, mem, cA). less_op j hi) (bdp_edge_body n finA s) (lo, False, 0, 0, 0, mem, cA)
+    \<le> SPEC (\<lambda>(j, blk, c, kd, kh, r, cA'). wf_dp (r, spA, cA') \<and> beta (r, spA, cA') = X1
+        \<and> blk = (\<exists>e\<in>set (out_edges s). edge_blocked (fin_of finA) (fst X1) e)
+        \<and> c = (if bulldoze_candidates (fst X1) s = {} then 0 else Suc (bulldoze_choice (fst X1) s)))
+       (\<lambda>_. each_operation (433 * out_degree s + 40 * (Phi_pointer (alpha mem) - Phi_pointer (advanced s (alpha mem))) + 3))"
+proof -
+  define st where "st = alpha mem"
+  define a where "a = \<lparr>stack_pred = sp_of spA, cache = cache_of cA\<rparr>"
+  have bX: "beta (mem, spA, cA) = (st, a)" by (simp add: beta_def st_def a_def)
+  define A where "A = advanced s st"
+  have adA: "advanced_dp s (st, a) = (A, a)" by (simp add: advanced_dp_def A_def)
+  have IR: "inv_rows_dp (st, a)" using I bX by simp
+  have P: "inv_edge_pointer st" using IR by (simp add: inv_rows_dp_def)
+  have O: "inv_orders st" using inv_rows_dp_orders[OF IR] by simp
+  have IA: "inv_rows_dp (A, a)" using advanced_dp_inv[OF IR, of s] adA by simp
+  have PA: "inv_edge_pointer A" using IA by (simp add: inv_rows_dp_def)
+  have SA: "settled A = settled st" "settled_order A = settled_order st" by (simp_all add: A_def advanced_simps)
+  have RFA: "relaxed_from s st (A, a)" by (simp add: relaxed_from_def A_def)
   have lohi: "lo \<le> hi" using s lo hi off_mono by simp
   have oe: "out_edges s = [lo..<hi]" using out_edges_csr[OF s] lo hi by simp
-  define Inv where "Inv = (\<lambda>(j, r, cA'). wf_dp (r, spA, cA') \<and> lo \<le> j \<and> j \<le> hi
-      \<and> beta (r, spA, cA') = fold (guarded_relax_dp s) [lo..<j] (beta (mem, spA, cA)))"
+  define Wt where "Wt = (\<lambda>j. fold (guarded_relax_dp s) [lo..<j] (A, a))"
+  define Pt where "Pt = (\<lambda>j e. if lo \<le> e \<and> e < j then edge_pointer A e else edge_pointer st e)"
+  have X1W: "X1 = Wt hi" by (simp add: X1_def bX adA Wt_def oe)
+  have WI: "inv_rows_dp (Wt j) \<and> relaxed_from s st (Wt j)" if "j \<le> hi" for j
+    unfolding Wt_def by (rule fold_guarded_relax_inv[OF IA O RFA s]) (use that oe in auto)
+  have WD: "settled (fst (Wt j)) = settled st" "settled_order (fst (Wt j)) = settled_order st"
+    "edge_pointer (fst (Wt j)) = edge_pointer A" if "j \<le> hi" for j
+    using WI[OF that] by (simp_all add: relaxed_from_def advanced_simps A_def)
+  have PV: "Pt k e \<le> length (settled_order (fst (Wt j)) (snd (es' ! e)))
+       \<and> (\<forall>i<Pt k e. settled (fst (Wt j)) (fst (es' ! e)) (settled_order (fst (Wt j)) (snd (es' ! e)) ! i))"
+    if "j \<le> hi" "e < m'" for j k e
+    using P PA that(2) unfolding WD[OF that(1)] by (auto simp: Pt_def inv_edge_pointer_def SA)
+  have IRk: "inv_rows_dp (with_ptr (Pt k) (Wt j))" if "j \<le> hi" for j k
+    by (rule with_ptr_inv[OF WI[OF that, THEN conjunct1]]) (rule PV[OF that])
+  have Plo: "Pt lo = edge_pointer st" by (auto simp: Pt_def fun_eq_iff)
+  have start: "with_ptr (Pt lo) (Wt lo) = (st, a)"
+    by (simp add: with_ptr_def Wt_def Plo A_def advanced_def fold_advance_edge[OF distinct_out_edges])
+  have Phi: "Pt hi = edge_pointer A" by (auto simp: fun_eq_iff Pt_def A_def advanced_simps oe)
+  have stop: "with_ptr (Pt hi) (Wt hi) = Wt hi" using with_ptr_same[of "Wt hi"] WD(3)[of hi] Phi by simp
+  have CC: "cands Y s l = bulldoze_candidates Y s" if "l = out_edges s" for Y l
+    using that by (auto simp: cands_def bulldoze_candidates_def)
+  define Inv where "Inv = (\<lambda>(j, blk, c, kd, kh, r, cA'). wf_dp (r, spA, cA') \<and> lo \<le> j \<and> j \<le> hi
+      \<and> beta (r, spA, cA') = with_ptr (Pt j) (Wt j) \<and> acc_ok (fin_of finA) (fst (Wt j)) s [lo..<j] (blk, c, kd, kh))"
   show ?thesis
-    apply (rule SPEC_conseq[OF while_each_operation[where I = Inv and E = "\<lambda>(j, r, cA'). 293 * (hi - j)"
-          and B = "\<lambda>(j, r, cA'). j < hi" and cb = 1 and cf = "\<lambda>_ _. 290"]])
-    subgoal using W lohi by (simp add: Inv_def)
-    subgoal for st by (cases st) (simp only: prod.case, rule less_op_spec)
-    subgoal premises p for st
+    apply (rule SPEC_conseq[OF while_each_operation[where I = Inv
+          and E = "\<lambda>(j, blk, c, kd, kh, r, cA'). 433 * (hi - j) + 40 * Phi_pointer (alpha r)"
+          and B = "\<lambda>(j, blk, c, kd, kh, r, cA'). j < hi" and cb = 1
+          and cf = "\<lambda>(j, blk, c, kd, kh, r, cA') _. 40 * (edge_pointer (advance_edge j (alpha r)) j - edge_pointer (alpha r) j) + 430"]])
+    subgoal using W lohi start bX acc_ok_Nil by (simp add: Inv_def)
+    subgoal for stt by (cases stt) (simp only: prod.case, rule less_op_spec)
+    subgoal premises p for stt
     proof -
-      obtain j r cA' where st: "st = (j, r, cA')" by (metis prod.collapse)
-      have J: "wf_dp (r, spA, cA')" "lo \<le> j" "j < hi" "beta (r, spA, cA') = fold (guarded_relax_dp s) [lo..<j] (beta (mem, spA, cA))"
-        using p by (auto simp: Inv_def st)
+      obtain j blk c kd kh r cA' where stt: "stt = (j, blk, c, kd, kh, r, cA')" by (metis prod.collapse)
+      have J: "wf_dp (r, spA, cA')" "lo \<le> j" "j < hi" "beta (r, spA, cA') = with_ptr (Pt j) (Wt j)"
+        "acc_ok (fin_of finA) (fst (Wt j)) s [lo..<j] (blk, c, kd, kh)"
+        using p by (auto simp: Inv_def stt)
       have jj: "off ! s \<le> j" "j < off ! Suc s" using J(2,3) lo hi by simp_all
-      have sub: "set [lo..<j] \<subseteq> set (out_edges s)" using oe J(3) by auto
-      have Ir: "inv_rows_dp (beta (r, spA, cA'))" using fold_guarded_relax_inv[OF I O RF s sub] J(4) by simp
-      have upt: "fold (guarded_relax_dp s) [lo..<Suc j] (beta (mem, spA, cA)) = guarded_relax_dp s j (beta (r, spA, cA'))"
-        using J(2,4) by simp
-      have ar: "290 + 1 + 2 + 293 * (hi - Suc j) \<le> 293 * (hi - j)" using J(3) by (simp add: mult_diff_Suc)
-      show ?thesis unfolding st
-        apply (rule SPEC_conseq[OF grelax_body_spec[OF J(1) s jj Ir]])
-        using J upt ar by (auto simp: Inv_def)
+      have jm: "j < m'" and esj: "es' ! j = (s, dst ! j)" using edge_in_out[OF s jj] by auto
+      have je: "j \<in> set (out_edges s)" using oe J(2,3) by simp
+      have ar: "alpha r = fst (with_ptr (Pt j) (Wt j))" using arg_cong[OF J(4), of fst] by simp
+      have ar2: "\<lparr>stack_pred = sp_of spA, cache = cache_of cA'\<rparr> = snd (Wt j)"
+        using arg_cong[OF J(4), of snd] by (simp add: beta_def)
+      have Pr: "inv_edge_pointer (alpha r)" using IRk[of j j] J(3) ar by (simp add: inv_rows_dp_def)
+      have adv: "advance_edge j (alpha r) = fst (with_ptr (Pt (Suc j)) (Wt j))"
+      proof -
+        have sk: "skip_settled ((fst (Wt j))\<lparr>edge_pointer := Pt j\<rparr>) = skip_settled st"
+          by (rule skip_settled_cong) (use WD[of j] J(3) in simp_all)
+        have pA: "edge_pointer A j = skip_settled st s (dst ! j) (edge_pointer st j)" using je esj by (simp add: A_def advanced_simps)
+        have "(Pt j)(j := skip_settled st s (dst ! j) (Pt j j)) = Pt (Suc j)" using pA J(2) by (auto simp: Pt_def fun_eq_iff)
+        then show ?thesis by (simp add: advance_edge_def ar with_ptr_def sk esj)
+      qed
+      have aux_adv: "(advance_edge j (alpha r), \<lparr>stack_pred = sp_of spA, cache = cache_of cA'\<rparr>) = with_ptr (Pt (Suc j)) (Wt j)"
+        using adv ar2 by (simp add: prod_eq_iff)
+      have I1: "inv_rows_dp (advance_edge j (alpha r), \<lparr>stack_pred = sp_of spA, cache = cache_of cA'\<rparr>)"
+        using IRk[of j "Suc j"] J(3) aux_adv by simp
+      have upt: "Wt (Suc j) = guarded_relax_dp s j (Wt j)" using J(2) by (simp add: Wt_def)
+      have G: "guarded_relax_dp s j (advance_edge j (alpha r), \<lparr>stack_pred = sp_of spA, cache = cache_of cA'\<rparr>)
+          = with_ptr (Pt (Suc j)) (Wt (Suc j))"
+        unfolding aux_adv upt using J(2,3) WD(3)[of j] by (intro guarded_relax_with_ptr) (simp add: Pt_def)
+      have pj: "edge_pointer (advance_edge j (alpha r)) j = edge_pointer (fst (Wt (Suc j))) j"
+        using adv WD(3)[of "Suc j"] J(2,3) by (simp add: Pt_def)
+      note GE = guarded_relax_entry[where s = s and e = j and X = "Wt j", folded upt]
+      have acc: "acc_ok (fin_of finA) (fst (Wt (Suc j))) s [lo..<Suc j]
+          (edge_outcome (fst (Wt (Suc j))) (fin_of finA) s (dst ! j) (edge_pointer (fst (Wt (Suc j))) j) (blk, c, kd, kh))"
+        using acc_ok_step[OF J(5) je GE(1,2) GE(3) GE(4) GE(5)] J(2) by simp
+      have eo: "edge_outcome (fst (with_ptr (Pt (Suc j)) (Wt (Suc j)))) = edge_outcome (fst (Wt (Suc j)))"
+        by (rule ext)+ (rule edge_outcome_same; simp)
+      have Ph: "Phi_pointer (advance_edge j (alpha r)) + (edge_pointer (advance_edge j (alpha r)) j - edge_pointer (alpha r) j) = Phi_pointer (alpha r)"
+        using advance_edge_Phi(1)[OF Pr jm[unfolded m_eq[symmetric]] L_len_le] by (simp add: advance_edge_simps)
+      have Ph2: "Phi_pointer (fst (with_ptr (Pt (Suc j)) (Wt (Suc j)))) = Phi_pointer (advance_edge j (alpha r))"
+        using adv by (simp add: Phi_pointer_def)
+      have ar3: "\<And>r'. beta (r', spA, cA'') = with_ptr (Pt (Suc j)) (Wt (Suc j)) \<Longrightarrow> alpha r' = fst (with_ptr (Pt (Suc j)) (Wt (Suc j)))"
+        for cA'' by (metis beta_simps(1) fst_conv)
+      show ?thesis unfolding stt
+        apply (rule SPEC_conseq[OF bdp_edge_body_spec[OF J(1) s jj Pr L I1]])
+        using J upt acc eo pj Ph Ph2 G ar3 mult_diff_Suc[OF J(3), of 433]
+        by (auto simp: Inv_def)
     qed
-    subgoal premises p for st
+    subgoal premises p for stt
     proof -
-      obtain j r cA' where st: "st = (j, r, cA')" by (metis prod.collapse)
-      have J: "wf_dp (r, spA, cA')" "j = hi" "beta (r, spA, cA') = fold (guarded_relax_dp s) [lo..<j] (beta (mem, spA, cA))"
-        using p by (auto simp: Inv_def st)
-      have "293 * (hi - lo) - 293 * (hi - j) + 1 + 2 \<le> 293 * out_degree s + 3" using J(2) s lo hi by (simp add: out_degree_csr)
-      then show ?thesis using J oe by (auto simp: st intro!: each_operation_mono)
+      obtain j blk c kd kh r cA' where stt: "stt = (j, blk, c, kd, kh, r, cA')" by (metis prod.collapse)
+      have J: "wf_dp (r, spA, cA')" "j = hi" "beta (r, spA, cA') = with_ptr (Pt j) (Wt j)"
+        "acc_ok (fin_of finA) (fst (Wt j)) s [lo..<j] (blk, c, kd, kh)"
+        using p by (auto simp: Inv_def stt)
+      have b1: "beta (r, spA, cA') = X1" using J(2,3) stop X1W by simp
+      have ac: "acc_ok (fin_of finA) (fst X1) s (out_edges s) (blk, c, kd, kh)" using J(2,4) X1W oe by simp
+      have res: "blk = (\<exists>e\<in>set (out_edges s). edge_blocked (fin_of finA) (fst X1) e)"
+        "c = (if bulldoze_candidates (fst X1) s = {} then 0 else Suc (bulldoze_choice (fst X1) s))"
+        using ac by (auto simp: acc_ok_def CC bulldoze_choice_def)
+      have ra: "alpha r = fst X1" using arg_cong[OF b1, of fst] by simp
+      have PhA: "Phi_pointer (alpha r) = Phi_pointer A" using ra X1W WD(3)[of hi] by (simp add: Phi_pointer_def)
+      have "433 * (hi - lo) + 40 * Phi_pointer (alpha mem) - (433 * (hi - j) + 40 * Phi_pointer (alpha r)) + 1 + 2
+          \<le> 433 * out_degree s + 40 * (Phi_pointer (alpha mem) - Phi_pointer (advanced s (alpha mem))) + 3"
+        using J(2) PhA s lo hi by (simp add: out_degree_csr A_def st_def)
+      then show ?thesis using J(1) b1 res by (auto simp: stt intro!: each_operation_mono)
     qed
     done
 qed
 
-lemma advanced_relaxed:
-  assumes RF: "relaxed_from s st Y" and P: "inv_edge_pointer st"
-  shows "advanced s (fst Y) = fst Y"
-proof -
-  have sk: "skip_settled (fst Y) = skip_settled st"
-    by (rule skip_settled_cong) (use RF in \<open>simp_all add: relaxed_from_def advanced_simps\<close>)
-  have ep: "edge_pointer (fst Y) = edge_pointer (advanced s st)" using RF by (simp add: relaxed_from_def)
-  have "edge_pointer (advanced s (fst Y)) e = edge_pointer (fst Y) e" for e
-  proof (cases "e \<in> set (out_edges s)")
-    case True
-    have em: "e < m'" using True by (simp add: out_edges_iff)
-    define p0 where "p0 = edge_pointer st e"
-    have P0: "p0 \<le> length (settled_order st (snd (es'!e)))" using P em by (simp add: inv_edge_pointer_def p0_def)
-    note SK = skip_settled_props[OF P0, of "fst (es'!e)"]
-    have idem: "skip_settled st (fst (es'!e)) (snd (es'!e)) (skip_settled st (fst (es'!e)) (snd (es'!e)) p0)
-        = skip_settled st (fst (es'!e)) (snd (es'!e)) p0"
-      by (rule skip_settled_eq) (use SK in auto)
-    show ?thesis using True idem by (simp add: advanced_simps sk ep p0_def)
-  next
-    case False then show ?thesis by (simp add: advanced_simps ep)
-  qed
-  then have "edge_pointer (advanced s (fst Y)) = edge_pointer (fst Y)" by auto
-  moreover have "advanced s (fst Y) = (fst Y)\<lparr>edge_pointer := edge_pointer (advanced s (fst Y))\<rparr>"
-    by (simp add: advanced_def fold_advance_edge[OF distinct_out_edges])
-  ultimately show ?thesis by simp
-qed
-
-text \<open>The potential of Bull+DP: that of Double-Pruned, and \<open>Phi_bull\<close> for the three passes
+text \<open>The potential of Bull+DP: that of Double-Pruned, and \<open>Phi_bull\<close> for the pass
   over the out-edges in steps that settle a vertex.\<close>
 definition psiBD :: "nat dp_state \<Rightarrow> nat" where
-  "psiBD X = psiD X + 650 * Phi_bull (fst X)"
+  "psiBD X = psiD X + 460 * Phi_bull (fst X)"
 
 lemma psiD_guarded: "psiD (guarded_relax_dp s e X) = psiD X"
 proof (cases rule: guarded_relax_cases[of s e X])
@@ -517,7 +901,7 @@ lemma bdp_step_prog_spec:
         \<and> bulldoze_step_dp (fin_of finA) s (beta (mem, spA, cA)) = (beta Y, res_of res)
         \<and> psiBD (beta Y) + (if res = 0 then 10 else 0) \<le> psiBD (beta (mem, spA, cA)) \<and> res \<le> 2)
      (\<lambda>(Y, res). each_operation (if res = 0 then psiBD (beta (mem, spA, cA)) - psiBD (beta Y) - 10
-        else 650 * out_degree s + 60 + psiBD (beta (mem, spA, cA)) - psiBD (beta Y)))"
+        else 460 * out_degree s + 60 + psiBD (beta (mem, spA, cA)) - psiBD (beta Y)))"
 proof -
   define st where "st = alpha mem"
   define a where "a = \<lparr>stack_pred = sp_of spA, cache = cache_of cA\<rparr>"
@@ -533,17 +917,14 @@ proof -
   define X1 where "X1 = fold (guarded_relax_dp s) (out_edges s) (A, a)"
   obtain st1 a1 where X1p: "X1 = (st1, a1)" by (cases X1)
   have FG: "inv_rows_dp X1 \<and> relaxed_from s st X1" unfolding X1_def by (rule fold_guarded_relax_inv[OF IA O RFA s]) simp
-  have adv1: "advanced s st1 = st1" using advanced_relaxed[OF FG[THEN conjunct2] P] by (simp add: X1p)
   have IR1: "inv_rows_dp (st1, a1)" using FG by (simp add: X1p)
-  have P1: "inv_edge_pointer st1" using IR1 by (simp add: inv_rows_dp_def)
   have Q1: "queue st1 = []" using IR1 by (simp add: inv_rows_dp_def)
   have RF1: "relaxed_from s st (st1, a1)" using FG by (simp add: X1p)
   note RD1 = relaxed_from_D[OF RF1, simplified]
-  define Out where "Out = outcomes st1 (fin_of finA) s (out_edges s)"
-  note OC = outcomes_correct[where s=s and st=st1 and fin="fin_of finA", folded Out_def, unfolded adv1]
-  obtain Ob Oc Okd Okh where Oeq: "Out = (Ob, Oc, Okd, Okh)" by (cases Out)
+  define Ob where "Ob = (\<exists>e\<in>set (out_edges s). edge_blocked (fin_of finA) st1 e)"
+  define Oc where "Oc = (if bulldoze_candidates st1 s = {} then 0 else Suc (bulldoze_choice st1 s))"
   have C: "Ob = (\<exists>e\<in>set (out_edges s). edge_blocked (fin_of finA) st1 e)" "(Oc = 0) = (bulldoze_candidates st1 s = {})"
-    "bulldoze_candidates st1 s \<noteq> {} \<Longrightarrow> Oc = Suc (bulldoze_choice st1 s)" using OC by (simp_all add: Oeq)
+    "bulldoze_candidates st1 s \<noteq> {} \<Longrightarrow> Oc = Suc (bulldoze_choice st1 s)" by (simp_all add: Ob_def Oc_def)
   have stepX: "bulldoze_step_dp (fin_of finA) s (st, a) = (if Ob then ((st1, a1), Blocked) else if Oc = 0 then ((st1, a1), Finished)
       else ((settle_dp s (Oc - 1) st1, a1), Settled))"
     unfolding bulldoze_step_dp_def Let_def adA X1_def[symmetric] X1p fst_conv snd_conv using C by auto
@@ -571,7 +952,7 @@ proof -
     psiBD_advanced(2)[OF W0 P[unfolded st_def], where s = s, folded st_def A_def]
   have p1: "psiBD (st1, a1) = psiBD (A, a)" using psiBD_fold_guarded[of s "out_edges s" "(A, a)"] by (simp add: X1_def[symmetric] X1p)
   have settle_cost: "psiBD (settle_dp s (Oc - 1) st1, a1) + 100 * (length (stack st1 s) - length (stack (settle_dp s (Oc - 1) st1) s)) + 800
-      + 650 * out_degree s + 40 * (Phi_pointer st - Phi_pointer A) \<le> psiBD (st, a)" if nb: "\<not> Ob" and nz: "Oc \<noteq> 0"
+      + 460 * out_degree s + 40 * (Phi_pointer st - Phi_pointer A) \<le> psiBD (st, a)" if nb: "\<not> Ob" and nz: "Oc \<noteq> 0"
   proof -
     note S = SP[OF nb nz]
     have "psiD (settle_dp s (Oc - 1) st1, a1) + 100 * (length (stack st1 s) - length (stack (settle_dp s (Oc - 1) st1) s)) + 800
@@ -581,39 +962,18 @@ proof -
   qed
   have s1: "s + 1 < word_bound" using s n2_lt by simp
   have bR: "\<And>r cA'. beta (r, spA, cA') = (alpha r, \<lparr>stack_pred = sp_of spA, cache = cache_of cA'\<rparr>)" by (simp add: beta_def)
-  have outO: "outcomes st1 (fin_of finA) s (out_edges s) = (Ob, Oc, Okd, Okh)" using Oeq by (simp add: Out_def)
-  have Pst: "inv_edge_pointer (alpha mem)" using P by (simp add: st_def)
-  have IA': "inv_rows_dp (advanced s (alpha mem), \<lparr>stack_pred = sp_of spA, cache = cache_of cA\<rparr>)" using IA by (simp add: A_def st_def a_def)
-  have RFA': "relaxed_from s (alpha mem) (advanced s (alpha mem), \<lparr>stack_pred = sp_of spA, cache = cache_of cA\<rparr>)"
-    using RFA by (simp add: A_def st_def a_def)
-  have X1': "fold (guarded_relax_dp s) (out_edges s) (advanced s (alpha mem), \<lparr>stack_pred = sp_of spA, cache = cache_of cA\<rparr>) = (st1, a1)"
-    using X1p by (simp add: X1_def A_def st_def a_def)
-  have stepX': "bulldoze_step_dp (fin_of finA) s (beta (mem, spA, cA)) = (if Ob then ((st1, a1), Blocked) else if Oc = 0 then ((st1, a1), Finished)
-      else ((settle_dp s (Oc - 1) st1, a1), Settled))" using stepX bX by simp
-  have pA': "psiBD (st1, a1) + 40 * (Phi_pointer (alpha mem) - Phi_pointer (advanced s (alpha mem))) = psiBD (beta (mem, spA, cA))"
-    using pA(1) p1 bX by (simp add: A_def st_def)
-  have pass1: "monadic_WHILEIT (\<lambda>_. True) (\<lambda>(j, blk, c, kd, kh, mem). less_op j hi) (bull_edge_body n finA s) (lo, False, 0, 0, 0, mem)
-      \<le> SPEC (\<lambda>(j, blk, c, kd, kh, r). well_formed_memory r \<and> alpha r = A)
-        (\<lambda>_. each_operation (163 * out_degree s + 40 * (Phi_pointer st - Phi_pointer A) + 3))"
+  have loop: "monadic_WHILEIT (\<lambda>_. True) (\<lambda>(j, blk, c, kd, kh, mem, cA). less_op j hi) (bdp_edge_body n finA s) (lo, False, 0, 0, 0, mem, cA)
+      \<le> SPEC (\<lambda>(j, blk, c, kd, kh, r', cA'). well_formed_memory r' \<and> length cA' = m' \<and> alpha r' = st1
+          \<and> \<lparr>stack_pred = sp_of spA, cache = cache_of cA'\<rparr> = a1 \<and> blk = Ob \<and> c = Oc)
+        (\<lambda>_. each_operation (433 * out_degree s + 40 * (Phi_pointer st - Phi_pointer A) + 3))"
     if "lo = off ! s" "hi = off ! Suc s" for lo hi
-    by (rule SPEC_conseq[OF bull_edge_loop_spec[OF W0 s Pst L that]]) (auto simp: A_def st_def)
-  have pass2: "monadic_WHILEIT (\<lambda>_. True) (\<lambda>(j, mem, cA). less_op j hi) (grelax_body n s) (lo, r, cA)
-      \<le> SPEC (\<lambda>(j, r', cA'). well_formed_memory r' \<and> length cA' = m' \<and> alpha r' = st1 \<and> \<lparr>stack_pred = sp_of spA, cache = cache_of cA'\<rparr> = a1)
-        (\<lambda>_. each_operation (293 * out_degree s + 3))"
-    if "lo = off ! s" "hi = off ! Suc s" "well_formed_memory r" "alpha r = A" for lo hi r
   proof -
-    have Wr: "wf_dp (r, spA, cA)" using that(3) W by simp
-    have b: "beta (r, spA, cA) = (A, a)" using that(4) by (simp add: beta_def a_def)
-    have Ir: "inv_rows_dp (beta (r, spA, cA))" "relaxed_from s st (beta (r, spA, cA))" using IA RFA b by simp_all
+    have X1b: "fold (guarded_relax_dp s) (out_edges s) (advanced_dp s (beta (mem, spA, cA))) = (st1, a1)"
+      using X1p by (simp add: X1_def bX adA)
     show ?thesis
-      apply (rule SPEC_conseq[OF grelax_loop_spec[OF Wr Ir(1) O Ir(2) s that(1,2)]])
-      using X1p b by (auto simp: X1_def beta_def)
+      apply (rule SPEC_conseq[OF bdp_edge_loop_spec[OF W I s L that]])
+      using X1b by (auto simp: Ob_def Oc_def beta_def wf_dp_def A_def st_def)
   qed
-  have pass3: "monadic_WHILEIT (\<lambda>_. True) (\<lambda>(j, blk, c, kd, kh, mem). less_op j hi) (bull_edge_body n finA s) (lo, False, 0, 0, 0, r)
-      \<le> SPEC (\<lambda>(j, blk, c, kd, kh, r'). well_formed_memory r' \<and> alpha r' = st1 \<and> (blk, c, kd, kh) = (Ob, Oc, Okd, Okh))
-        (\<lambda>_. each_operation (163 * out_degree s + 3))"
-    if "lo = off ! s" "hi = off ! Suc s" "well_formed_memory r" "alpha r = st1" for lo hi r
-    by (rule SPEC_conseq[OF bull_edge_loop_spec[OF that(3) s _ L that(1,2)]]) (use that P1 adv1 Oeq in \<open>auto simp: Out_def\<close>)
   have bY: "beta (r, spA, cA') = (st1, a1)" if "alpha r = st1" "\<lparr>stack_pred = sp_of spA, cache = cache_of cA'\<rparr> = a1" for r cA'
     using that by (simp add: beta_def)
   have bS: "beta (r, spA, cA') = (settle_dp s (Oc - 1) st1, a1)"
@@ -632,8 +992,8 @@ proof -
     have stS: "bulldoze_step_dp (fin_of finA) s (beta (mem, spA, cA)) = ((settle_dp s (Oc - 1) st1, a1), Settled)" using stepX' True by simp
     show ?thesis
       unfolding bdp_step_prog_def SPEC_def eq_op_def sub_op_def prod.case
-      apply (spec_vcg rules: read_write_rules gwp_SPEC_final[OF add_op_spec] gwp_SPEC_final[OF pass1] gwp_SPEC_final[OF pass2]
-          gwp_SPEC_final[OF pass3] gwp_SPEC_final[OF settle_dp_prog_spec] gwp_case_prod)
+      apply (spec_vcg rules: read_write_rules gwp_SPEC_final[OF add_op_spec] gwp_SPEC_final[OF loop]
+          gwp_SPEC_final[OF settle_dp_prog_spec] gwp_case_prod)
       using W0 s s1 S True apply (all \<open>(not_cost, (simp; fail))?\<close>)
       apply (all \<open>(clarsimp)?\<close>)
       using W S True stS bS SC apply (all \<open>(simp add: res_of_def; fail)?\<close>)
@@ -646,8 +1006,8 @@ proof -
       using stepX' False by auto
     show ?thesis
       unfolding bdp_step_prog_def SPEC_def eq_op_def sub_op_def prod.case
-      apply (spec_vcg rules: read_write_rules gwp_SPEC_final[OF add_op_spec] gwp_SPEC_final[OF pass1] gwp_SPEC_final[OF pass2]
-          gwp_SPEC_final[OF pass3] gwp_SPEC_final[OF settle_dp_prog_spec] gwp_case_prod)
+      apply (spec_vcg rules: read_write_rules gwp_SPEC_final[OF add_op_spec] gwp_SPEC_final[OF loop]
+          gwp_SPEC_final[OF settle_dp_prog_spec] gwp_case_prod)
       using W0 s s1 False apply (all \<open>(not_cost, (simp; fail))?\<close>)
       apply (all \<open>(clarsimp)?\<close>)
       using W False stB bY pA' apply (all \<open>(simp add: res_of_def; fail)?\<close>)
@@ -667,7 +1027,7 @@ lemma bdp_step_prog_spec':
         \<and> bulldoze_step_dp (fin_of finA) s (beta X) = (beta Y, res_of res)
         \<and> psiBD (beta Y) + (if res = 0 then 10 else 0) \<le> psiBD (beta X) \<and> res \<le> 2)
      (\<lambda>(Y, res). each_operation (if res = 0 then psiBD (beta X) - psiBD (beta Y) - 10
-        else 650 * out_degree s + 60 + psiBD (beta X) - psiBD (beta Y)))"
+        else 460 * out_degree s + 60 + psiBD (beta X) - psiBD (beta Y)))"
 proof -
   obtain mem spA cA where X: "X = (mem, spA, cA)" by (metis prod.collapse)
   have F': "fin_sound (fin_of finA) (alpha mem)" using F by (simp add: X)
@@ -679,19 +1039,19 @@ lemma bdp_source_prog_spec:
     and s: "s < n" and L: "length finA = n"
   shows "bdp_source_prog n finA s X \<le> SPEC (\<lambda>(r, f). wf_dp r
         \<and> bulldoze_source bulldoze_step_dp (fin_of finA) s (beta X) = (beta r, f) \<and> psiBD (beta r) \<le> psiBD (beta X))
-     (\<lambda>(r, f). each_operation (650 * out_degree s + 80 + psiBD (beta X) - psiBD (beta r)))"
+     (\<lambda>(r, f). each_operation (460 * out_degree s + 80 + psiBD (beta X) - psiBD (beta r)))"
 proof -
   define fin where "fin = fin_of finA"
   define C where "C = (\<lambda>(S :: nat dp_state, r). r = Settled)"
   define G where "G = (\<lambda>(S, r :: bulldoze_result). bulldoze_step_dp fin s S)"
   define Inv where "Inv = (\<lambda>(r, res). wf_dp r \<and> inv_rows_dp (beta r) \<and> fin_sound fin (fst (beta r)) \<and> res \<le> (2::nat)
       \<and> while C G (beta r, res_of res) = while C G (beta X, Settled) \<and> psiBD (beta r) \<le> psiBD (beta X))"
-  define E where "E = (\<lambda>(r, res). (if res = (0::nat) then 650 * out_degree s + 70 else 0) + psiBD (beta r))"
+  define E where "E = (\<lambda>(r, res). (if res = (0::nat) then 460 * out_degree s + 70 else 0) + psiBD (beta r))"
   have loop: "monadic_WHILEIT (\<lambda>_. True) bdp_source_cond (bdp_source_body n finA s) (X, 0)
       \<le> SPEC (\<lambda>st. Inv st \<and> \<not> (case st of (r, res) \<Rightarrow> res = 0) \<and> E st \<le> E (X, 0)) (\<lambda>st. each_operation (E (X, 0) - E st + 1 + 2))"
   proof (rule while_each_operation[where I = Inv and E = E and B = "\<lambda>(r, res). res = 0" and cb = 1
         and cf = "\<lambda>(r, res) (r', res'). if res' = 0 then psiBD (beta r) - psiBD (beta r') - 10
-           else 650 * out_degree s + 60 + psiBD (beta r) - psiBD (beta r')"])
+           else 460 * out_degree s + 60 + psiBD (beta r) - psiBD (beta r')"])
     show "Inv (X, 0)" using W I F by (simp add: Inv_def fin_def res_of_def)
   next
     fix st :: "dp_arrays \<times> nat" assume "Inv st"
@@ -704,9 +1064,9 @@ proof -
       "while C G (beta r, Settled) = while C G (beta X, Settled)" "psiBD (beta r) \<le> psiBD (beta X)"
       using IS B by (auto simp: Inv_def st res_of_def)
     show "bdp_source_body n finA s st \<le> SPEC (\<lambda>s'. Inv s' \<and> (case st of (r, res) \<Rightarrow> \<lambda>(r', res'). if res' = 0 then psiBD (beta r) - psiBD (beta r') - 10
-           else 650 * out_degree s + 60 + psiBD (beta r) - psiBD (beta r')) s' + 1 + 2 + E s' \<le> E st)
+           else 460 * out_degree s + 60 + psiBD (beta r) - psiBD (beta r')) s' + 1 + 2 + E s' \<le> E st)
        (\<lambda>s'. each_operation ((case st of (r, res) \<Rightarrow> \<lambda>(r', res'). if res' = 0 then psiBD (beta r) - psiBD (beta r') - 10
-           else 650 * out_degree s + 60 + psiBD (beta r) - psiBD (beta r')) s'))"
+           else 460 * out_degree s + 60 + psiBD (beta r) - psiBD (beta r')) s'))"
       unfolding st bdp_source_body_def prod.case
       apply (rule SPEC_conseq[OF bdp_step_prog_spec'[OF J(1,2) J(3)[unfolded fin_def] s L]])
       subgoal premises P for x
@@ -721,7 +1081,7 @@ proof -
         then have wh: "while C G (beta r', res_of res') = while C G (beta X, Settled)"
           using J(5) P'(2) by (simp add: G_def)
         have "Inv (r', res')" using P' SP wh J(6) fin_sound_step_dp[OF SP[THEN conjunct2] J(3)] by (simp add: Inv_def)
-        moreover have "(if res' = 0 then psiBD (beta r) - psiBD (beta r') - 10 else 650 * out_degree s + 60 + psiBD (beta r) - psiBD (beta r'))
+        moreover have "(if res' = 0 then psiBD (beta r) - psiBD (beta r') - 10 else 460 * out_degree s + 60 + psiBD (beta r) - psiBD (beta r'))
             + 1 + 2 + E (r', res') \<le> E (r, res)"
           using P'(3) J(4) by (auto simp: E_def)
         ultimately show ?thesis by (simp add: x)
@@ -742,7 +1102,7 @@ proof -
     proof -
       have J: "Inv (mema, ra)" "ra \<noteq> 0" using p by auto
       have le: "psiBD (beta mema) \<le> psiBD (beta X)" using J(1) by (simp add: Inv_def)
-      have "E (X, 0) - E r + 1 + 2 + 1 \<le> 650 * out_degree s + 80 + psiBD (beta X) - psiBD (beta mema)"
+      have "E (X, 0) - E r + 1 + 2 + 1 \<le> 460 * out_degree s + 80 + psiBD (beta X) - psiBD (beta mema)"
         using J le p by (simp add: E_def)
       then show ?thesis using p by (simp only: add_0_left each_operation_add prod.case) (rule Some_le_SomeI, rule each_operation_mono)
     qed
@@ -761,7 +1121,7 @@ lemma bdp_phase_body_spec:
   assumes W: "wf_dp X" and I: "inv_bulldoze fst inv_rows_dp (beta X, fin_of finA)" and s: "s < n" and L: "length finA = n"
   shows "bdp_phase_body n (s, X, finA) \<le> SPEC (\<lambda>(s', r, fA). s' = Suc s \<and> wf_dp r \<and> length fA = n
         \<and> (beta r, fin_of fA) = phase_step bulldoze_step_dp s (beta X, fin_of finA) \<and> psiBD (beta r) \<le> psiBD (beta X))
-     (\<lambda>(s', r, fA). each_operation (650 * out_degree s + 100 + psiBD (beta X) - psiBD (beta r)))"
+     (\<lambda>(s', r, fA). each_operation (460 * out_degree s + 100 + psiBD (beta X) - psiBD (beta r)))"
 proof -
   have IR: "inv_rows_dp (beta X)" "fin_sound (fin_of finA) (fst (beta X))" using I by (auto simp: inv_bulldoze_def)
   have sL: "s < length finA" using s L by simp
@@ -791,17 +1151,17 @@ lemma bdp_phase_prog_spec:
   assumes W: "wf_dp X" and I: "inv_bulldoze fst inv_rows_dp (beta X, fin_of finA)" and L: "length finA = n"
   shows "bdp_phase_prog n X finA \<le> SPEC (\<lambda>(r, fA). wf_dp r \<and> length fA = n
         \<and> (beta r, fin_of fA) = bulldoze_phase bulldoze_step_dp (beta X, fin_of finA) \<and> psiBD (beta r) \<le> psiBD (beta X))
-     (\<lambda>(r, fA). each_operation (650 * m' + 110 * n + psiBD (beta X) - psiBD (beta r) + 5))"
+     (\<lambda>(r, fA). each_operation (460 * m' + 110 * n + psiBD (beta X) - psiBD (beta r) + 5))"
 proof -
   define X0 where "X0 = (beta X, fin_of finA)"
   define Inv where "Inv = (\<lambda>(s, r, fA). wf_dp r \<and> length fA = n \<and> s \<le> n
       \<and> (beta r, fin_of fA) = fold (phase_step bulldoze_step_dp) [0..<s] X0 \<and> inv_bulldoze fst inv_rows_dp (beta r, fin_of fA)
       \<and> psiBD (beta r) \<le> psiBD (beta X))"
-  define E where "E = (\<lambda>(s, r :: dp_arrays, fA :: nat list). 650 * (m' - off ! s) + 110 * (n - s) + psiBD (beta r))"
+  define E where "E = (\<lambda>(s, r :: dp_arrays, fA :: nat list). 460 * (m' - off ! s) + 110 * (n - s) + psiBD (beta r))"
   have loop: "monadic_WHILEIT (\<lambda>_. True) (\<lambda>(s, X, finA). less_op s n) (bdp_phase_body n) (0, X, finA)
       \<le> SPEC (\<lambda>st. Inv st \<and> \<not> (case st of (s, r, fA) \<Rightarrow> s < n) \<and> E st \<le> E (0, X, finA)) (\<lambda>st. each_operation (E (0, X, finA) - E st + 1 + 2))"
   proof (rule while_each_operation[where I = Inv and E = E and B = "\<lambda>(s, r, fA). s < n" and cb = 1
-        and cf = "\<lambda>(s, r, fA) (s', r', fA'). 650 * out_degree s + 100 + psiBD (beta r) - psiBD (beta r')"])
+        and cf = "\<lambda>(s, r, fA) (s', r', fA'). 460 * out_degree s + 100 + psiBD (beta r) - psiBD (beta r')"])
     show "Inv (0, X, finA)" using W I L by (simp add: Inv_def X0_def)
   next
     fix st :: "nat \<times> dp_arrays \<times> nat list" assume "Inv st"
@@ -815,9 +1175,9 @@ proof -
       using IS B by (auto simp: Inv_def st)
     have deg: "out_degree s = off ! Suc s - off ! s" "off ! Suc s \<le> m'" "off ! s \<le> off ! Suc s"
       using out_degree_csr[OF J(3)] off_le_m[of "Suc s"] off_mono[OF J(3)] J(3) by simp_all
-    show "bdp_phase_body n st \<le> SPEC (\<lambda>s'. Inv s' \<and> (case st of (s, r, fA) \<Rightarrow> \<lambda>(s', r', fA'). 650 * out_degree s + 100
+    show "bdp_phase_body n st \<le> SPEC (\<lambda>s'. Inv s' \<and> (case st of (s, r, fA) \<Rightarrow> \<lambda>(s', r', fA'). 460 * out_degree s + 100
         + psiBD (beta r) - psiBD (beta r')) s' + 1 + 2 + E s' \<le> E st)
-       (\<lambda>s'. each_operation ((case st of (s, r, fA) \<Rightarrow> \<lambda>(s', r', fA'). 650 * out_degree s + 100 + psiBD (beta r) - psiBD (beta r')) s'))"
+       (\<lambda>s'. each_operation ((case st of (s, r, fA) \<Rightarrow> \<lambda>(s', r', fA'). 460 * out_degree s + 100 + psiBD (beta r) - psiBD (beta r')) s'))"
       unfolding st
       apply (rule SPEC_conseq[OF bdp_phase_body_spec[OF J(1) J(5) J(3) J(2)]])
       subgoal premises P for x
@@ -829,7 +1189,7 @@ proof -
         have inv': "inv_bulldoze fst inv_rows_dp (beta r', fin_of fA')"
           using phase_step_correct(1)[OF bulldoze_step_dp_spec J(5) J(3)] P'(4) by simp
         have "Inv (s', r', fA')" using P' J inv' by (simp add: Inv_def)
-        moreover have "650 * out_degree s + 100 + psiBD (beta r) - psiBD (beta r') + 1 + 2 + E (s', r', fA') \<le> E (s, r, fA)"
+        moreover have "460 * out_degree s + 100 + psiBD (beta r) - psiBD (beta r') + 1 + 2 + E (s', r', fA') \<le> E (s, r, fA)"
           using P'(1,5) deg J(3) by (simp add: E_def)
         ultimately show ?thesis by (simp add: x)
       qed
@@ -842,7 +1202,7 @@ proof -
     proof -
       have J: "Inv (s, r, fA)" "\<not> s < n" using p by auto
       have le: "psiBD (beta r) \<le> psiBD (beta X)" using J(1) by (simp add: Inv_def)
-      have "E (0, X, finA) - E st + 1 + 2 \<le> 650 * m' + 110 * n + psiBD (beta X) - psiBD (beta r) + 5"
+      have "E (0, X, finA) - E st + 1 + 2 \<le> 460 * m' + 110 * n + psiBD (beta X) - psiBD (beta r) + 5"
         using p le by (simp add: E_def off_0)
       then show ?thesis using p by (simp only: add_0_left prod.case) (rule Some_le_SomeI, rule each_operation_mono)
     qed
@@ -1059,8 +1419,8 @@ lemma bdp_rounds_body_spec:
     and U: "\<exists>s<n. \<not> fin_of fA s" and L: "length fA = n"
   shows "bdp_rounds_body n (go, X, fA) \<le> SPEC (\<lambda>(go', r, fA'). wf_dp r \<and> length fA' = n
         \<and> (beta r, fin_of fA') = bulldoze_round bulldoze_step_dp report_run_phase_dp (beta X, fin_of fA)
-        \<and> go' = (\<exists>s<n. \<not> fin_of fA' s) \<and> psiBD (beta r) \<le> psiBD (beta X) + 1460 * m' + 236 * n + 75)
-     (\<lambda>(go', r, fA'). each_operation (1460 * m' + 236 * n + 75 + psiBD (beta X) - psiBD (beta r)))"
+        \<and> go' = (\<exists>s<n. \<not> fin_of fA' s) \<and> psiBD (beta r) \<le> psiBD (beta X) + 1270 * m' + 236 * n + 75)
+     (\<lambda>(go', r, fA'). each_operation (1270 * m' + 236 * n + 75 + psiBD (beta X) - psiBD (beta r)))"
 proof -
   define Y where "Y = bulldoze_phase bulldoze_step_dp (beta X, fin_of fA)"
   have IY: "inv_bulldoze fst inv_rows_dp Y" using bulldoze_phase_correct(1)[OF bulldoze_step_dp_spec I] by (simp add: Y_def)
@@ -1099,10 +1459,10 @@ lemma bdp_rounds_loop_spec:
     and go: "go = (\<exists>s<n. \<not> fin_of fA s)"
   shows "monadic_WHILEIT (\<lambda>_. True) (\<lambda>(go, X, finA). RETURNT go) (bdp_rounds_body n) (go, X, fA)
     \<le> SPEC (\<lambda>(go', r, fA'). wf_dp r \<and> inv_bulldoze fst inv_rows_dp (beta r, fin_of fA') \<and> (\<forall>s<n. fin_of fA' s)
-         \<and> psiBD (beta r) \<le> n * (1460 * m' + 236 * n + 85) + psiBD (beta X))
-      (\<lambda>(go', r, fA'). each_operation (n * (1460 * m' + 236 * n + 85) + psiBD (beta X) - psiBD (beta r) + 2))"
+         \<and> psiBD (beta r) \<le> n * (1270 * m' + 236 * n + 85) + psiBD (beta X))
+      (\<lambda>(go', r, fA'). each_operation (n * (1270 * m' + 236 * n + 85) + psiBD (beta X) - psiBD (beta r) + 2))"
 proof -
-  have E0: "(if go then (n + 1 - min_len fst (beta X, fin_of fA)) * (1460 * m' + 236 * n + 85) else 0) \<le> n * (1460 * m' + 236 * n + 85)"
+  have E0: "(if go then (n + 1 - min_len fst (beta X, fin_of fA)) * (1270 * m' + 236 * n + 85) else 0) \<le> n * (1270 * m' + 236 * n + 85)"
   proof (cases go)
     case True
     then have "1 \<le> min_len fst (beta X, fin_of fA)" using min_len_pos_bdp[OF I] go by simp
@@ -1111,9 +1471,9 @@ proof -
   show ?thesis
   apply (rule SPEC_conseq[OF while_each_operation[where
         I = "\<lambda>(go, r, fA'). wf_dp r \<and> length fA' = n \<and> inv_bulldoze fst inv_rows_dp (beta r, fin_of fA') \<and> go = (\<exists>s<n. \<not> fin_of fA' s)"
-        and E = "\<lambda>(go, r, fA'). (if go then (n + 1 - min_len fst (beta r, fin_of fA')) * (1460 * m' + 236 * n + 85) else 0) + psiBD (beta r)"
+        and E = "\<lambda>(go, r, fA'). (if go then (n + 1 - min_len fst (beta r, fin_of fA')) * (1270 * m' + 236 * n + 85) else 0) + psiBD (beta r)"
         and B = "\<lambda>(go, r, fA'). go" and cb = 0
-        and cf = "\<lambda>(go, r, fA') (go', r', fA''). 1460 * m' + 236 * n + 75 + psiBD (beta r) - psiBD (beta r')"]])
+        and cf = "\<lambda>(go, r, fA') (go', r', fA''). 1270 * m' + 236 * n + 75 + psiBD (beta r) - psiBD (beta r')"]])
   subgoal using W I L go by simp
   subgoal for st by (cases st) (simp only: prod.case, rule return_spec)
   subgoal premises p for st
@@ -1130,7 +1490,7 @@ proof -
         obtain g' r' fA'' where x: "x = (g', r', fA'')" by (metis prod.collapse)
         have Q: "wf_dp r'" "length fA'' = n"
           "(beta r', fin_of fA'') = bulldoze_round bulldoze_step_dp report_run_phase_dp (beta r, fin_of fA')"
-          "g' = (\<exists>s<n. \<not> fin_of fA'' s)" "psiBD (beta r') \<le> psiBD (beta r) + 1460 * m' + 236 * n + 75"
+          "g' = (\<exists>s<n. \<not> fin_of fA'' s)" "psiBD (beta r') \<le> psiBD (beta r) + 1270 * m' + 236 * n + 75"
           using q by (simp_all add: x)
         have inv': "inv_bulldoze fst inv_rows_dp (beta r', fin_of fA'')"
           using bulldoze_round_correct[OF bulldoze_step_dp_spec report_run_dp_spec J(3) U'] Q(3) by simp
@@ -1140,8 +1500,8 @@ proof -
             using Q(4) g' by (simp add: Q(3)[symmetric])
           from bulldoze_round_progress[OF bulldoze_step_dp_spec report_run_dp_progress J(3) U' this] show ?thesis by (simp add: Q(3)[symmetric])
         qed
-        have M: "(if g' then (n + 1 - min_len fst (beta r', fin_of fA'')) * (1460 * m' + 236 * n + 85) else 0) + (1460 * m' + 236 * n + 85)
-            \<le> (n + 1 - min_len fst (beta r, fin_of fA')) * (1460 * m' + 236 * n + 85)"
+        have M: "(if g' then (n + 1 - min_len fst (beta r', fin_of fA'')) * (1270 * m' + 236 * n + 85) else 0) + (1270 * m' + 236 * n + 85)
+            \<le> (n + 1 - min_len fst (beta r, fin_of fA')) * (1270 * m' + 236 * n + 85)"
           by (rule round_measure[OF mu prog])
         show ?thesis using Q inv' M J(4) by (simp add: x)
       qed
@@ -1152,10 +1512,10 @@ proof -
     obtain a b c where st: "st = (a, b, c)" by (metis prod.collapse)
     have na: "a = False" using p st by auto
     have P: "wf_dp b" "inv_bulldoze fst inv_rows_dp (beta b, fin_of c)" "\<forall>s<n. fin_of c s"
-      "psiBD (beta b) \<le> (if go then (n + 1 - min_len fst (beta X, fin_of fA)) * (1460 * m' + 236 * n + 85) else 0) + psiBD (beta X)"
+      "psiBD (beta b) \<le> (if go then (n + 1 - min_len fst (beta X, fin_of fA)) * (1270 * m' + 236 * n + 85) else 0) + psiBD (beta X)"
       using p st by auto
-    define K where "K = (if go then (n + 1 - min_len fst (beta X, fin_of fA)) * (1460 * m' + 236 * n + 85) else 0)"
-    have K1: "K \<le> n * (1460 * m' + 236 * n + 85)" using E0 by (simp only: K_def)
+    define K where "K = (if go then (n + 1 - min_len fst (beta X, fin_of fA)) * (1270 * m' + 236 * n + 85) else 0)"
+    have K1: "K \<le> n * (1270 * m' + 236 * n + 85)" using E0 by (simp only: K_def)
     have K2: "psiBD (beta b) \<le> K + psiBD (beta X)" using P(4) by (simp only: K_def)
     show ?thesis unfolding st
       apply (simp only: prod.case na if_False K_def[symmetric] add_0_left add_0_right)
@@ -1171,8 +1531,8 @@ qed
 lemma bdp_rounds_prog_spec:
   assumes W: "wf_dp X" and I: "inv_bulldoze fst inv_rows_dp (beta X, fin_of fA)" and L: "length fA = n"
   shows "bdp_rounds_prog n X fA \<le> SPEC (\<lambda>(r, fA'). wf_dp r \<and> inv_bulldoze fst inv_rows_dp (beta r, fin_of fA')
-        \<and> (\<forall>s<n. fin_of fA' s) \<and> psiBD (beta r) \<le> n * (1460 * m' + 236 * n + 85) + psiBD (beta X))
-     (\<lambda>(r, fA'). each_operation (8 * n + 10 + n * (1460 * m' + 236 * n + 85) + psiBD (beta X) - psiBD (beta r)))"
+        \<and> (\<forall>s<n. fin_of fA' s) \<and> psiBD (beta r) \<le> n * (1270 * m' + 236 * n + 85) + psiBD (beta X))
+     (\<lambda>(r, fA'). each_operation (8 * n + 10 + n * (1270 * m' + 236 * n + 85) + psiBD (beta X) - psiBD (beta r)))"
   unfolding bdp_rounds_prog_def SPEC_def
   apply (spec_vcg rules: gwp_SPEC_final[OF unfinished_prog_spec] gwp_SPEC_final[OF bdp_rounds_loop_spec] gwp_case_prod)
   apply (all \<open>(not_cost, rule L)?\<close>)
@@ -1201,26 +1561,26 @@ proof -
   qed
 qed
 
-lemma psiBD_init: "psiBD (fold init_source_dp [0..<n] initial_state, initial_aux) \<le> 800 * (n * (n + m')) + 1340 * (n * m')"
+lemma psiBD_init: "psiBD (fold init_source_dp [0..<n] initial_state, initial_aux) \<le> 800 * (n * (n + m')) + 1150 * (n * m')"
   using psiD_init Phi_bull_le[of "fold init_source_dp [0..<n] initial_state"] unfolding psiBD_def by simp
 
 lemma bdp_final_arith:
-  assumes "x \<le> 800 * (n * (n + m')) + 1340 * (n * m')"
+  assumes "x \<le> 800 * (n * (n + m')) + 1150 * (n * m')"
   shows "memory_size n m' + (20 * n + (25 * m' + 600)) + (135 * n + 5 + (Suc 0 + (n * n + 5 + (m' + 5 + (n + 5
-      + (8 * n + (10 + (n * (1460 * m' + (236 * n + 85)) + x)) - y)))))) \<le> 5000 + (10000 * n + (5000 * m' + 5000 * (n * (n + m'))))"
+      + (8 * n + (10 + (n * (1270 * m' + (236 * n + 85)) + x)) - y)))))) \<le> 3500 + (7000 * n + (3500 * m' + 3500 * (n * (n + m'))))"
 proof -
-  have f: "n * (1460 * m' + (236 * n + 85)) = 1460 * (m' * n) + 236 * (n * n) + 85 * n" by (simp add: algebra_simps)
-  have g: "800 * (n * (n + m')) + 1340 * (n * m') = 800 * (n * n) + 2140 * (m' * n)" by (simp add: algebra_simps)
-  have h: "5000 * (n * (n + m')) = 5000 * (n * n) + 5000 * (m' * n)" by (simp add: algebra_simps)
-  have k: "8 * n + (10 + (n * (1460 * m' + (236 * n + 85)) + x)) - y \<le> 8 * n + (10 + (n * (1460 * m' + (236 * n + 85)) + x))" by simp
+  have f: "n * (1270 * m' + (236 * n + 85)) = 1270 * (m' * n) + 236 * (n * n) + 85 * n" by (simp add: algebra_simps)
+  have g: "800 * (n * (n + m')) + 1150 * (n * m') = 800 * (n * n) + 1950 * (m' * n)" by (simp add: algebra_simps)
+  have h: "3500 * (n * (n + m')) = 3500 * (n * n) + 3500 * (m' * n)" by (simp add: algebra_simps)
+  have k: "8 * n + (10 + (n * (1270 * m' + (236 * n + 85)) + x)) - y \<le> 8 * n + (10 + (n * (1270 * m' + (236 * n + 85)) + x))" by simp
   have ms: "memory_size n m' = 24 + 13 * (n * n) + 5 * n + 3 * m'" by (rule memory_size_eq)
-  from assms have a: "x \<le> 800 * (n * n) + 2140 * (m' * n)" using g by simp
+  from assms have a: "x \<le> 800 * (n * n) + 1950 * (m' * n)" using g by simp
   show ?thesis using a k ms f h by linarith
 qed
 
 lemma bdp_prog_spec:
   "bdp_prog n m' off dst wt \<le> SPEC (\<lambda>r. (\<forall>s<n. \<forall>t<n. apsp_out n r s t = \<delta> s t) \<and> length r = memory_size n m')
-     (\<lambda>_. each_operation (5000 * ((n + 1) * (n + m' + 1))))"
+     (\<lambda>_. each_operation (3500 * ((n + 1) * (n + m' + 1))))"
 proof -
   have fin: "\<forall>s<n. \<forall>t<n. apsp_out n r s t = \<delta> s t"
     if "inv_bulldoze fst inv_rows_dp (beta (r, spA, cA), fin_of fA)" "\<forall>s<n. fin_of fA s" for r spA cA fA
@@ -1234,7 +1594,7 @@ proof -
   have init_inv: "inv_bulldoze fst inv_rows_dp ((fold init_source_dp [0..<n] initial_state, initial_aux), fin_of (replicate n 0))"
     using init_round_dp by (simp add: inv_bulldoze_def inv_round_dp_def fin_sound_def fin_of_def)
   have nn: "n * n < word_bound" using nn_lt .
-  have e: "5000 * ((n + 1) * (n + m' + 1)) = 5000 + (10000 * n + (5000 * m' + 5000 * (n * (n + m'))))"
+  have e: "3500 * ((n + 1) * (n + m' + 1)) = 3500 + (7000 * n + (3500 * m' + 3500 * (n * (n + m'))))"
     by (simp add: algebra_simps)
   show ?thesis
     unfolding bdp_prog_def SPEC_def
@@ -1252,7 +1612,7 @@ text \<open>The end-to-end result for Bull+DP: the same output as the base algor
   \<open>O(n (n + m))\<close> with a larger constant.\<close>
 theorem bdp_impl_correct:
   "llvm_htriple
-     ($each_operation (5000 * ((n + 1) * (n + m' + 1)))
+     ($each_operation (3500 * ((n + 1) * (n + m' + 1)))
       ** hn_ctxt nat64_assn n ni ** hn_ctxt nat64_assn m' mi ** hn_ctxt nat64_array_assn off offi ** hn_ctxt nat64_array_assn dst dsti ** hn_ctxt nat64_array_assn wt wti)
      (bdp_impl ni mi offi dsti wti)
      (\<lambda>r. (EXS mem. \<up>((\<forall>s<n. \<forall>t<n. apsp_out n mem s t = \<delta> s t) \<and> length mem = memory_size n m') ** nat64_array_assn mem r)

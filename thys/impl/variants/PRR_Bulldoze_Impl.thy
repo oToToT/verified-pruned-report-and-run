@@ -143,9 +143,11 @@ definition ireport_on_body :: "nat \<Rightarrow> nat list \<Rightarrow> nat \<Ri
      b \<leftarrow> less_op j hi;
      MIf b (doN {
        a \<leftarrow> is_active mem finA mu x;
-       mem \<leftarrow> MIf a (initial_report_edge_prog n mem x j) (RETURNT mem);
-       j \<leftarrow> add_op j 1;
-       RETURNT (x, j, mem) })
+       MIf a (doN {
+         mem \<leftarrow> initial_report_edge_prog n mem x j;
+         j \<leftarrow> add_op j 1;
+         RETURNT (x, j, mem) })
+       (RETURNT (x1, hi, mem)) })
      (RETURNT (x1, j, mem)) })"
 
 definition ireport_on_prog :: "nat \<Rightarrow> nat \<Rightarrow> nat list \<Rightarrow> nat \<Rightarrow> nat list \<Rightarrow> (nat list, ecost) nrest" where
@@ -1149,9 +1151,10 @@ lemma ireport_on_body_spec:
     and IR: "inv_report_on A j (alpha mem)"
     and AA: "\<And>v. v < n \<Longrightarrow> A v = (finA ! v = 0 \<and> length (settled_order (alpha mem) v) = mu)"
   shows "ireport_on_body n finA mu (x, j, mem) \<le> SPEC (\<lambda>(x', j', r). well_formed_memory r \<and>
-        (if j < off ! Suc x then x' = x \<and> j' = Suc j \<and> alpha r = initial_report_on A j (alpha mem)
+        (if j < off ! Suc x \<and> A x then x' = x \<and> j' = Suc j \<and> alpha r = initial_report_on A j (alpha mem)
+         else if j < off ! Suc x then x' = Suc x \<and> j' = off ! Suc x \<and> r = mem
          else x' = Suc x \<and> j' = j \<and> r = mem))
-     (\<lambda>(x', j', r). each_operation (if j < off ! Suc x then 40 * (edge_pointer (alpha r) j - edge_pointer (alpha mem) j) + 440 else 15))"
+     (\<lambda>(x', j', r). each_operation (if j < off ! Suc x \<and> A x then 40 * (edge_pointer (alpha r) j - edge_pointer (alpha mem) j) + 440 else if j < off ! Suc x then 40 else 15))"
 proof -
   note D = inv_report_on_D[OF IR]
   have ptr: "j < off ! Suc x \<Longrightarrow> edge_pointer (alpha mem) j \<le> length (settled_order (alpha mem) (dst ! j))"
@@ -1164,14 +1167,32 @@ proof -
   have xL: "x < length finA" using x L by simp
   have x1: "x + 1 < word_bound" "j + 1 < word_bound" using x n2_lt j(2) m_lt by simp_all
   show ?thesis
-    unfolding ireport_on_body_def SPEC_def less_op_def eq_op_def sub_op_def
-    apply (spec_vcg rules: read_write_rules gwp_SPEC_final[OF add_op_spec] gwp_SPEC_final[OF is_active_spec]
-        gwp_SPEC_final[OF initial_report_edge_prog_spec])
-    using W x j ptr Dx xL x1 apply (all \<open>(not_cost, (simp add: nth_plus1; fail))?\<close>)
-    apply (all \<open>(clarsimp simp: nth_plus1)?\<close>)
-    apply (all \<open>(auto simp: IRA AA[OF x]; fail)?\<close>)
-    apply (all \<open>(rule each_operation_leI, uc_le, simp; fail)?\<close>)
-    done
+  proof (cases "j < off ! Suc x")
+    case True
+    show ?thesis
+      unfolding ireport_on_body_def SPEC_def less_op_def eq_op_def sub_op_def
+      apply (simp only: True simp_thms if_True)
+      apply (spec_vcg rules: read_write_rules gwp_SPEC_final[OF add_op_spec] gwp_SPEC_final[OF is_active_spec]
+          gwp_SPEC_final[OF initial_report_edge_prog_spec])
+      using W x j ptr Dx xL x1 True apply (all \<open>(not_cost, (simp add: nth_plus1; fail))?\<close>)
+      apply (all \<open>(clarsimp simp: nth_plus1)?\<close>)
+      apply (all \<open>(auto simp: IRA[OF True] AA[OF x]; fail)?\<close>)
+      apply (all \<open>(intro conjI impI)?\<close>)
+      apply (all \<open>(rule each_operation_leI, uc_le, simp; fail)?\<close>)
+      apply (all \<open>(simp add: AA[OF x]; fail)?\<close>)
+      done
+  next
+    case False
+    show ?thesis
+      unfolding ireport_on_body_def SPEC_def less_op_def eq_op_def sub_op_def
+      apply (simp only: False simp_thms if_False)
+      apply (spec_vcg rules: read_write_rules gwp_SPEC_final[OF add_op_spec] gwp_SPEC_final[OF is_active_spec]
+          gwp_SPEC_final[OF initial_report_edge_prog_spec])
+      using W x j ptr Dx xL x1 False apply (all \<open>(not_cost, (simp add: nth_plus1; fail))?\<close>)
+      apply (all \<open>(clarsimp simp: nth_plus1)?\<close>)
+      apply (all \<open>(rule each_operation_leI, uc_le, simp; fail)?\<close>)
+      done
+  qed
 qed
 
 
@@ -1185,6 +1206,38 @@ proof (cases "A (fst (es' ! j))")
   show ?thesis unfolding eq psiB_def psi_def using PH by linarith
 next
   case False then show ?thesis by (simp add: initial_report_on_def)
+qed
+
+lemma fold_id_on: "(\<And>e st. e \<in> set l \<Longrightarrow> f e st = st) \<Longrightarrow> fold f l st = st"
+  by (induction l arbitrary: st) auto
+
+lemma inv_report_on_skip:
+  assumes I: "inv_report_on A j st" and k: "j \<le> k" "k \<le> m'"
+    and F: "\<And>e. j \<le> e \<Longrightarrow> e < k \<Longrightarrow> initial_report_on A e st = st"
+  shows "inv_report_on A k st"
+  using k F
+proof (induction k)
+  case 0 then show ?case using I by simp
+next
+  case (Suc k)
+  show ?case
+  proof (cases "j = Suc k")
+    case True then show ?thesis using I by simp
+  next
+    case False
+    have IH: "inv_report_on A k st" by (rule Suc.IH) (use Suc.prems False in auto)
+    have "inv_report_on A (Suc k) (initial_report_on A k st)" by (rule initial_report_on_inv[OF IH]) (use Suc.prems in simp)
+    then show ?thesis using Suc.prems(3)[of k] False Suc.prems(1) by simp
+  qed
+qed
+
+text \<open>The Report skips the row of an inactive source.\<close>
+lemma initial_report_on_row:
+  assumes x: "x < n" and nA: "\<not> A x" and e: "off ! x \<le> e" "e < off ! Suc x"
+  shows "initial_report_on A e st = st"
+proof -
+  have "fst (es' ! e) = x" using edge_in_out[OF x e] by simp
+  then show ?thesis using nA by (simp add: initial_report_on_def)
 qed
 
 lemma ireport_on_loop_spec:
@@ -1202,7 +1255,7 @@ proof -
                 \<and> alpha r = fold (initial_report_on A) [0..<j] (alpha mem) \<and> inv_report_on A j (alpha r)"
           and E = "\<lambda>(x, j, r). 640 * (m' - j) + 30 * (n - x) + psiB (alpha r)"
           and B = "\<lambda>(x, j, r). j < m'" and cb = 1
-          and cf = "\<lambda>(x, j, r) (x', j', r'). if j < off ! Suc x then 40 * (edge_pointer (alpha r') j - edge_pointer (alpha r) j) + 440 else 15"]])
+          and cf = "\<lambda>(x, j, r) (x', j', r'). if j < off ! Suc x \<and> A x then 40 * (edge_pointer (alpha r') j - edge_pointer (alpha r) j) + 440 else if j < off ! Suc x then 40 else 15"]])
     subgoal using W IR m0 off_0 by simp
     subgoal for st by (cases st) (simp only: prod.case mm, rule less_op_spec)
     subgoal premises p for st
@@ -1218,9 +1271,23 @@ proof -
         by (rule initial_report_on_inv[OF I(6)]) (use I(4) in simp)
       note ps = psiB_ireport_on[OF I(6) I(4)]
       have upt: "fold (initial_report_on A) [0..<Suc j] (alpha mem) = initial_report_on A j (alpha r)" using I(5) by simp
+      have hm: "off ! Suc x \<le> m'" using off_le_m[of "Suc x"] I(2) by simp
+      have nx: "off ! Suc x < m' \<Longrightarrow> Suc x < n" using off_n I(2) by (cases "Suc x = n") auto
+      have row: "\<And>e st. \<not> A x \<Longrightarrow> j \<le> e \<Longrightarrow> e < off ! Suc x \<Longrightarrow> initial_report_on A e st = st"
+        by (rule initial_report_on_row[where A = A, OF I(2)]) (use I(3) in auto)
+      have F: "fold (initial_report_on A) [0..<off ! Suc x] (alpha mem) = alpha r" if "j < off ! Suc x" "\<not> A x"
+      proof -
+        have "[0..<off ! Suc x] = [0..<j] @ [j..<off ! Suc x]" using that(1) upt_add_eq_append[of 0 j "off ! Suc x - j"] by simp
+        then show ?thesis using I(5) fold_id_on[of "[j..<off ! Suc x]" "initial_report_on A"] row that(2) by simp
+      qed
+      have IV: "inv_report_on A (off ! Suc x) (alpha r)" if "j < off ! Suc x" "\<not> A x"
+        by (rule inv_report_on_skip[OF I(6)]) (use that hm row in auto)
+      have ar: "40 + 1 + 2 + (640 * (m' - off ! Suc x) + 30 * (n - Suc x) + psiB (alpha r))
+          \<le> 640 * (m' - j) + 30 * (n - x) + psiB (alpha r)" if "j < off ! Suc x"
+        using that hm I(2) by linarith
       show ?thesis unfolding st
         apply (rule SPEC_conseq[OF ireport_on_body_spec[OF I(1-4) L I(6) AAr]])
-        using I adv inv ps upt by (auto split: prod.splits if_splits)
+        using I adv inv ps upt hm nx F IV ar by (auto split: prod.splits if_splits)
     qed
     subgoal by (auto split: prod.splits intro!: each_operation_mono)
     done

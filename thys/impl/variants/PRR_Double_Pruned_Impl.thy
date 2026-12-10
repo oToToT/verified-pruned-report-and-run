@@ -96,21 +96,19 @@ definition deliver_dp_prog :: "nat \<Rightarrow> dp_arrays \<Rightarrow> nat \<R
 definition dp_act :: "bool \<Rightarrow> nat list \<Rightarrow> nat list \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> (bool, ecost) nrest" where
   "dp_act all mem finA mu s = MIf all (RETURNT True) (is_active mem finA mu s)"
 
-definition ireport_dp_edge_prog :: "nat \<Rightarrow> bool \<Rightarrow> nat list \<Rightarrow> nat \<Rightarrow> dp_arrays \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> (dp_arrays, ecost) nrest" where
-  "ireport_dp_edge_prog n all finA mu X s j = (case X of (mem, spA, cA) \<Rightarrow> doN {
-     a \<leftarrow> dp_act all mem finA mu s;
-     MIf a (doN {
-       u \<leftarrow> read_target mem j;
-       p0 \<leftarrow> read_edge_pointer mem j;
-       p \<leftarrow> skip_settled_prog n mem s u p0;
-       mem \<leftarrow> write_edge_pointer mem j p;
-       len \<leftarrow> read_settled_order_length mem u;
-       b \<leftarrow> less_op p len;
-       MIf b (doN { t \<leftarrow> read_settled_order n mem u p; deliver_dp_prog n (mem, spA, cA) j s u t })
-         (doN {
-           he \<leftarrow> read_stack_empty mem u;
-           MIf he (RETURNT (mem, spA, cA)) (doN { t \<leftarrow> read_stack_top mem u; deliver_dp_prog n (mem, spA, cA) j s u t }) }) })
-     (RETURNT (mem, spA, cA)) })"
+text \<open>Initial Report on the out-edge \<open>j\<close> of an active source \<open>s\<close>.\<close>
+definition ireport_dp_edge_prog :: "nat \<Rightarrow> dp_arrays \<Rightarrow> nat \<Rightarrow> nat \<Rightarrow> (dp_arrays, ecost) nrest" where
+  "ireport_dp_edge_prog n X s j = (case X of (mem, spA, cA) \<Rightarrow> doN {
+     u \<leftarrow> read_target mem j;
+     p0 \<leftarrow> read_edge_pointer mem j;
+     p \<leftarrow> skip_settled_prog n mem s u p0;
+     mem \<leftarrow> write_edge_pointer mem j p;
+     len \<leftarrow> read_settled_order_length mem u;
+     b \<leftarrow> less_op p len;
+     MIf b (doN { t \<leftarrow> read_settled_order n mem u p; deliver_dp_prog n (mem, spA, cA) j s u t })
+       (doN {
+         he \<leftarrow> read_stack_empty mem u;
+         MIf he (RETURNT (mem, spA, cA)) (doN { t \<leftarrow> read_stack_top mem u; deliver_dp_prog n (mem, spA, cA) j s u t }) }) })"
 
 definition ireport_dp_body :: "nat \<Rightarrow> bool \<Rightarrow> nat list \<Rightarrow> nat \<Rightarrow> nat \<times> nat \<times> dp_arrays
     \<Rightarrow> (nat \<times> nat \<times> dp_arrays, ecost) nrest" where
@@ -119,9 +117,12 @@ definition ireport_dp_body :: "nat \<Rightarrow> bool \<Rightarrow> nat list \<R
      hi \<leftarrow> read_offset mem x1;
      b \<leftarrow> less_op j hi;
      MIf b (doN {
-       X \<leftarrow> ireport_dp_edge_prog n all finA mu (mem, spA, cA) x j;
-       j \<leftarrow> add_op j 1;
-       RETURNT (x, j, X) })
+       a \<leftarrow> dp_act all mem finA mu x;
+       MIf a (doN {
+         X \<leftarrow> ireport_dp_edge_prog n (mem, spA, cA) x j;
+         j \<leftarrow> add_op j 1;
+         RETURNT (x, j, X) })
+       (RETURNT (x1, hi, mem, spA, cA)) })
      (RETURNT (x1, j, mem, spA, cA)) })"
 
 definition ireport_dp_prog :: "nat \<Rightarrow> nat \<Rightarrow> bool \<Rightarrow> nat list \<Rightarrow> nat \<Rightarrow> dp_arrays \<Rightarrow> (dp_arrays, ecost) nrest" where
@@ -269,9 +270,8 @@ sepref_def dp_act_impl is "uncurry4 dp_act"
   :: "bool1_assn\<^sup>k *\<^sub>a nat64_array_assn\<^sup>k *\<^sub>a nat64_array_assn\<^sup>k *\<^sub>a nat64_assn\<^sup>k *\<^sub>a nat64_assn\<^sup>k \<rightarrow>\<^sub>a bool1_assn"
   unfolding dp_act_def by sepref
 
-sepref_def ireport_dp_edge_impl is "uncurry6 ireport_dp_edge_prog"
-  :: "nat64_assn\<^sup>k *\<^sub>a bool1_assn\<^sup>k *\<^sub>a nat64_array_assn\<^sup>k *\<^sub>a nat64_assn\<^sup>k *\<^sub>a dp_arrays_assn\<^sup>d
-      *\<^sub>a nat64_assn\<^sup>k *\<^sub>a nat64_assn\<^sup>k \<rightarrow>\<^sub>a dp_arrays_assn"
+sepref_def ireport_dp_edge_impl is "uncurry3 ireport_dp_edge_prog"
+  :: "nat64_assn\<^sup>k *\<^sub>a dp_arrays_assn\<^sup>d *\<^sub>a nat64_assn\<^sup>k *\<^sub>a nat64_assn\<^sup>k \<rightarrow>\<^sub>a dp_arrays_assn"
   unfolding ireport_dp_edge_prog_def arith_defs nres_acost_bind_assoc
   apply (annot_snat_const "TYPE(64)")? by sepref
 
@@ -716,11 +716,10 @@ lemma dp_act_spec:
   done
 
 lemma ireport_dp_edge_prog_spec:
-  assumes W: "wf_dp (mem, spA, cA)" and j: "j < m'" and src: "fst (es' ! j) = s" and L: "length finA = n"
-    and IR: "inv_report_dp_on A j (beta (mem, spA, cA))"
-    and AA: "\<And>v. v < n \<Longrightarrow> A v = (all \<or> (finA ! v = 0 \<and> length (settled_order (alpha mem) v) = mu))"
-  shows "ireport_dp_edge_prog n all finA mu (mem, spA, cA) s j \<le> SPEC (\<lambda>Y. wf_dp Y \<and> beta Y = initial_report_dp_on A j (beta (mem, spA, cA)))
-     (\<lambda>Y. each_operation (40 * (edge_pointer (fst (beta Y)) j - edge_pointer (alpha mem) j) + 680))"
+  assumes W: "wf_dp (mem, spA, cA)" and j: "j < m'" and src: "fst (es' ! j) = s"
+    and IR: "inv_report_dp_on A j (beta (mem, spA, cA))" and As: "A s"
+  shows "ireport_dp_edge_prog n (mem, spA, cA) s j \<le> SPEC (\<lambda>Y. wf_dp Y \<and> beta Y = initial_report_dp_on A j (beta (mem, spA, cA)))
+     (\<lambda>Y. each_operation (40 * (edge_pointer (fst (beta Y)) j - edge_pointer (alpha mem) j) + 664))"
 proof -
   note D = inv_report_dp_on_D[OF IR]
   have ej: "es' ! j = (s, dst ! j)" using es'_nth[OF j] src by simp
@@ -734,32 +733,13 @@ proof -
     using D(1) sun by (auto simp: beta_def)
   note SK = skip_settled_props[OF ptr, of s]
   have pn: "skip_settled (alpha mem) s (dst ! j) (edge_pointer (alpha mem) j) \<le> n" using SK(2) lenu by linarith
-  have sL: "s < length finA" using sun L by simp
   show ?thesis
-  proof (cases "all \<or> (finA ! s = 0 \<and> length (settled_order (alpha mem) s) = mu)")
-    case False
-    have skip: "beta (mem, spA, cA) = initial_report_dp_on A j (beta (mem, spA, cA))"
-      using AA[OF sun(1)] False by (auto simp: initial_report_dp_on_def beta_def ej Let_def)
-    show ?thesis
-      unfolding ireport_dp_edge_prog_def SPEC_def prod.case
-      apply (spec_vcg rules: gwp_SPEC_final[OF dp_act_spec])
-      using W sun sL False apply (all \<open>(not_cost, (simp; fail))?\<close>)
-      apply (all \<open>(simp add: skip[symmetric] split: if_splits)?\<close>)
-      apply (all \<open>(rule Some_le_SomeI, rule each_operation_leI, uc_le, simp)?\<close>)
-      apply (all \<open>(rule each_operation_leI, uc_le, simp)?\<close>)
-      done
-  next
-    case True
-    have As: "A s" using AA[OF sun(1)] True by simp
-    show ?thesis
-      unfolding ireport_dp_edge_prog_def SPEC_def prod.case less_op_def
-      apply (spec_vcg rules: read_write_rules gwp_SPEC_final[OF dp_act_spec] gwp_SPEC_final[OF skip_settled_prog_spec]
-          gwp_SPEC_final[OF deliver_dp_prog_spec])
-      using W j sun ptr pn sL ej RS True apply (all \<open>(not_cost, (simp; fail))?\<close>)
-      apply (all \<open>(not_cost, (simp add: beta_def; fail))?\<close>)
-      apply (all \<open>(post' simps: initial_report_dp_on_def Let_def ej As beta_def)?\<close>)
-      done
-  qed
+    unfolding ireport_dp_edge_prog_def SPEC_def prod.case less_op_def
+    apply (spec_vcg rules: read_write_rules gwp_SPEC_final[OF skip_settled_prog_spec] gwp_SPEC_final[OF deliver_dp_prog_spec])
+    using W j sun ptr pn ej RS apply (all \<open>(not_cost, (simp; fail))?\<close>)
+    apply (all \<open>(not_cost, (simp add: beta_def; fail))?\<close>)
+    apply (all \<open>(post' simps: initial_report_dp_on_def Let_def ej As beta_def)?\<close>)
+    done
 qed
 
 definition psiD :: "nat dp_state \<Rightarrow> nat" where
@@ -784,22 +764,76 @@ lemma ireport_dp_body_spec:
     and IR: "inv_report_dp_on A j (beta (mem, spA, cA))"
     and AA: "\<And>v. v < n \<Longrightarrow> A v = (all \<or> (finA ! v = 0 \<and> length (settled_order (alpha mem) v) = mu))"
   shows "ireport_dp_body n all finA mu (x, j, mem, spA, cA) \<le> SPEC (\<lambda>(x', j', Y). wf_dp Y \<and>
-        (if j < off ! Suc x then x' = x \<and> j' = Suc j \<and> beta Y = initial_report_dp_on A j (beta (mem, spA, cA))
+        (if j < off ! Suc x \<and> A x then x' = x \<and> j' = Suc j \<and> beta Y = initial_report_dp_on A j (beta (mem, spA, cA))
+         else if j < off ! Suc x then x' = Suc x \<and> j' = off ! Suc x \<and> Y = (mem, spA, cA)
          else x' = Suc x \<and> j' = j \<and> Y = (mem, spA, cA)))
-     (\<lambda>(x', j', Y). each_operation (if j < off ! Suc x then 40 * (edge_pointer (fst (beta Y)) j - edge_pointer (alpha mem) j) + 700 else 15))"
+     (\<lambda>(x', j', Y). each_operation (if j < off ! Suc x \<and> A x then 40 * (edge_pointer (fst (beta Y)) j - edge_pointer (alpha mem) j) + 700 else if j < off ! Suc x then 40 else 15))"
 proof -
   have src: "j < off ! Suc x \<Longrightarrow> fst (es' ! j) = x" using edge_in_out[OF x j(1)] by simp
   have x1: "x + 1 < word_bound" "j + 1 < word_bound" using x n2_lt j(2) m_lt by simp_all
+  have xL: "x < length finA" using x L by simp
+  have W0: "well_formed_memory mem" using W by simp
+  have Ax: "A x = (all \<or> (finA ! x = 0 \<and> length (settled_order (alpha mem) x) = mu))" using AA[OF x] .
   show ?thesis
-    unfolding ireport_dp_body_def SPEC_def less_op_def prod.case
-    apply (spec_vcg rules: read_write_rules gwp_SPEC_final[OF add_op_spec] gwp_SPEC_final[OF ireport_dp_edge_prog_spec[where A = A]])
-    apply (all \<open>(not_cost, rule L)?\<close>)
-    apply (all \<open>(not_cost, rule IR)?\<close>)
-    apply (all \<open>(not_cost, rule AA, assumption)?\<close>)
-    using W x j src x1 apply (all \<open>(not_cost, (simp add: nth_plus1; fail))?\<close>)
-    apply (all \<open>(clarsimp simp: nth_plus1)?\<close>)
-    apply (all \<open>(rule each_operation_leI, uc_le, simp; fail)?\<close>)
-    done
+  proof (cases "j < off ! Suc x")
+    case True
+    show ?thesis
+      unfolding ireport_dp_body_def SPEC_def less_op_def prod.case
+      apply (simp only: True simp_thms if_True)
+      apply (spec_vcg rules: read_write_rules gwp_SPEC_final[OF add_op_spec] gwp_SPEC_final[OF dp_act_spec]
+          gwp_SPEC_final[OF ireport_dp_edge_prog_spec[where A = A]])
+      apply (all \<open>(not_cost, rule IR)?\<close>)
+      using W W0 x j src x1 xL Ax True apply (all \<open>(not_cost, (simp add: nth_plus1; fail))?\<close>)
+      apply (all \<open>(clarsimp simp: nth_plus1)?\<close>)
+      apply (all \<open>(auto simp: Ax; fail)?\<close>)
+      apply (all \<open>(intro conjI impI)?\<close>)
+      apply (all \<open>(rule each_operation_leI, uc_le, simp; fail)?\<close>)
+      apply (all \<open>(simp add: Ax; fail)?\<close>)
+      done
+  next
+    case False
+    show ?thesis
+      unfolding ireport_dp_body_def SPEC_def less_op_def prod.case
+      apply (simp only: False simp_thms if_False)
+      apply (spec_vcg rules: read_write_rules gwp_SPEC_final[OF add_op_spec] gwp_SPEC_final[OF dp_act_spec]
+          gwp_SPEC_final[OF ireport_dp_edge_prog_spec[where A = A]])
+      using W W0 x j x1 xL False apply (all \<open>(not_cost, (simp add: nth_plus1; fail))?\<close>)
+      apply (all \<open>(clarsimp simp: nth_plus1)?\<close>)
+      apply (all \<open>(rule each_operation_leI, uc_le, simp; fail)?\<close>)
+      done
+  qed
+qed
+
+lemma fold_id_on: "(\<And>e st. e \<in> set l \<Longrightarrow> f e st = st) \<Longrightarrow> fold f l st = st"
+  by (induction l arbitrary: st) auto
+
+lemma inv_report_dp_on_skip:
+  assumes I: "inv_report_dp_on A j X" and k: "j \<le> k" "k \<le> m'"
+    and F: "\<And>e. j \<le> e \<Longrightarrow> e < k \<Longrightarrow> initial_report_dp_on A e X = X"
+  shows "inv_report_dp_on A k X"
+  using k F
+proof (induction k)
+  case 0 then show ?case using I by simp
+next
+  case (Suc k)
+  show ?case
+  proof (cases "j = Suc k")
+    case True then show ?thesis using I by simp
+  next
+    case False
+    have IH: "inv_report_dp_on A k X" by (rule Suc.IH) (use Suc.prems False in auto)
+    have "inv_report_dp_on A (Suc k) (initial_report_dp_on A k X)" by (rule initial_report_dp_on_inv[OF IH]) (use Suc.prems in simp)
+    then show ?thesis using Suc.prems(3)[of k] False Suc.prems(1) by simp
+  qed
+qed
+
+text \<open>The Report skips the row of an inactive source.\<close>
+lemma initial_report_dp_on_row:
+  assumes x: "x < n" and nA: "\<not> A x" and e: "off ! x \<le> e" "e < off ! Suc x"
+  shows "initial_report_dp_on A e X = X"
+proof -
+  have "fst (es' ! e) = x" using edge_in_out[OF x e] by simp
+  then show ?thesis using nA by (simp add: initial_report_dp_on_def)
 qed
 
 lemma ireport_dp_loop_spec:
@@ -817,7 +851,7 @@ proof -
                 \<and> beta Y = fold (initial_report_dp_on A) [0..<j] (beta X0) \<and> inv_report_dp_on A j (beta Y)"
           and E = "\<lambda>(x, j, Y). 810 * (m' - j) + 30 * (n - x) + psiD (beta Y)"
           and B = "\<lambda>(x, j, Y). j < m'" and cb = 1
-          and cf = "\<lambda>(x, j, Y) (x', j', Y'). if j < off ! Suc x then 40 * (edge_pointer (fst (beta Y')) j - edge_pointer (fst (beta Y)) j) + 700 else 15"]])
+          and cf = "\<lambda>(x, j, Y) (x', j', Y'). if j < off ! Suc x \<and> A x then 40 * (edge_pointer (fst (beta Y')) j - edge_pointer (fst (beta Y)) j) + 700 else if j < off ! Suc x then 40 else 15"]])
     subgoal using W IR m0 off_0 by simp
     subgoal for st by (cases st) (simp only: prod.case mm, rule less_op_spec)
     subgoal premises p for st
@@ -842,7 +876,7 @@ proof -
         proof -
           obtain x' j' Y where z: "z = (x', j', Y)" by (metis prod.collapse)
           show ?thesis
-          proof (cases "j < off ! Suc x")
+          proof (cases "j < off ! Suc x \<and> A x")
             case True
             have Q: "wf_dp Y" "x' = x" "j' = Suc j" "beta Y = initial_report_dp_on A j (beta (mem, spA, cA))" using q z True by auto
             have ar: "m' - j = Suc (m' - Suc j)" using I(4) by simp
@@ -852,9 +886,32 @@ proof -
             have fold': "beta Y = fold (initial_report_dp_on A) [0..<Suc j] (beta X0)" using Q(4) upt by simp
             show ?thesis using Q True ar2 fold' inv I(1-4) by (auto simp: z)
           next
-            case False
-            have Q: "x' = Suc x" "j' = j" "Y = (mem, spA, cA)" using q z False by auto
-            show ?thesis using Q False adv I by (auto simp: z)
+            case nA: False
+            show ?thesis
+            proof (cases "j < off ! Suc x")
+              case True
+              have nAx: "\<not> A x" using nA True by simp
+              have Q: "wf_dp Y" "x' = Suc x" "j' = off ! Suc x" "Y = (mem, spA, cA)" using q z nA True by auto
+              have hm: "off ! Suc x \<le> m'" using off_le_m[of "Suc x"] I(2) by simp
+              have row: "\<And>e Z. j \<le> e \<Longrightarrow> e < off ! Suc x \<Longrightarrow> initial_report_dp_on A e Z = Z"
+                by (rule initial_report_dp_on_row[where A = A, OF I(2) nAx]) (use I(3) in auto)
+              have F: "fold (initial_report_dp_on A) [0..<off ! Suc x] (beta X0) = beta (mem, spA, cA)"
+              proof -
+                have "[0..<off ! Suc x] = [0..<j] @ [j..<off ! Suc x]" using True upt_add_eq_append[of 0 j "off ! Suc x - j"] by simp
+                then show ?thesis using I(5) fold_id_on[of "[j..<off ! Suc x]" "initial_report_dp_on A"] row by simp
+              qed
+              have IV: "inv_report_dp_on A (off ! Suc x) (beta (mem, spA, cA))"
+                by (rule inv_report_dp_on_skip[OF I(6)]) (use True hm row in auto)
+              have nx: "off ! Suc x < m' \<Longrightarrow> Suc x < n" using off_n I(2) by (cases "Suc x = n") auto
+              have ar: "40 + 1 + 2 + (810 * (m' - off ! Suc x) + 30 * (n - Suc x) + psiD (beta (mem, spA, cA)))
+                  \<le> 810 * (m' - j) + 30 * (n - x) + psiD (beta (mem, spA, cA))"
+                using True hm I(2) by linarith
+              show ?thesis using Q nA True F IV nx hm ar I(1,2) by (auto simp: z)
+            next
+              case False
+              have Q: "x' = Suc x" "j' = j" "Y = (mem, spA, cA)" using q z False by auto
+              show ?thesis using Q False adv I by (auto simp: z)
+            qed
           qed
         qed
         done

@@ -79,11 +79,11 @@ theorem dp_apsp_impl_correct:
   using dp_apsp_prog_spec unfolding SPEC_REST_emb'_conv .
 
 text \<open>The wrapper of \<open>apsp_with_spec\<close>, for a core with the larger constant of Bull+DP.\<close>
-lemma apsp_with_spec_5000:
+lemma apsp_with_spec_3500:
   assumes core: "\<And>wl. \<not> J.negative_cycle \<Longrightarrow> wl = reweighted_weights \<Longrightarrow> core n mm off dst wl
     \<le> SPEC (\<lambda>mem. (\<forall>s<n. \<forall>t<n. apsp_out n mem s t = DW s t) \<and> length mem = memory_size n mm)
-      (\<lambda>_. each_operation (5000 * ((n + 1) * (n + mm + 1))))"
-  shows "apsp_with core n mm off dst wt \<le> SPEC apsp_result (\<lambda>_. each_operation (5100 * ((n + 1) * (n + mm + 1))))"
+      (\<lambda>_. each_operation (3500 * ((n + 1) * (n + mm + 1))))"
+  shows "apsp_with core n mm off dst wt \<le> SPEC apsp_result (\<lambda>_. each_operation (3600 * ((n + 1) * (n + mm + 1))))"
 proof -
   have nn: "n * n < word_bound" "2 * (n * n) < word_bound" "2 * (n * n) + 1 < word_bound" using nn_lt' by simp_all
   show ?thesis
@@ -101,17 +101,17 @@ qed
 lemma bdp_prog_reweighted_weights:
   assumes N: "\<not> J.negative_cycle" and wl: "wl = reweighted_weights"
   shows "bdp_prog n mm off dst wl \<le> SPEC (\<lambda>mem. (\<forall>s<n. \<forall>t<n. apsp_out n mem s t = DW s t) \<and> length mem = memory_size n mm)
-    (\<lambda>_. each_operation (5000 * ((n + 1) * (n + mm + 1))))"
+    (\<lambda>_. each_operation (3500 * ((n + 1) * (n + mm + 1))))"
   using prr_csr.bdp_prog_spec[OF prr_reweighted_weights[OF N]] wl by simp
 
 lemma bdp_apsp_prog_spec:
-  "bdp_apsp_prog n mm off dst wt \<le> SPEC apsp_result (\<lambda>_. each_operation (5100 * ((n + 1) * (n + mm + 1))))"
-  unfolding bdp_apsp_prog_def by (rule apsp_with_spec_5000, rule bdp_prog_reweighted_weights)
+  "bdp_apsp_prog n mm off dst wt \<le> SPEC apsp_result (\<lambda>_. each_operation (3600 * ((n + 1) * (n + mm + 1))))"
+  unfolding bdp_apsp_prog_def by (rule apsp_with_spec_3500, rule bdp_prog_reweighted_weights)
 
 text \<open>The end-to-end result for Bull+DP.\<close>
 theorem bdp_apsp_impl_correct:
   "llvm_htriple
-     ($each_operation (5100 * ((n + 1) * (n + mm + 1)))
+     ($each_operation (3600 * ((n + 1) * (n + mm + 1)))
       ** hn_ctxt nat64_assn n ni ** hn_ctxt nat64_assn mm mi ** hn_ctxt nat64_array_assn off offi ** hn_ctxt nat64_array_assn dst dsti ** hn_ctxt int64_array_assn wt wti)
      (bdp_apsp_impl ni mi offi dsti wti)
      (\<lambda>r. (EXS out. \<up>(apsp_result out) ** int64_array_assn out r)
@@ -142,7 +142,7 @@ declare
   pop_all_dp_impl_def[llvm_inline] report_dp_impl_def[llvm_inline] settle_dp_impl_def[llvm_inline] run_dp_body_impl_def[llvm_inline]
   run_dp_impl_def[llvm_inline] run_dp_arrays_impl_def[llvm_inline] round_dp_impl_def[llvm_inline] rounds_dp_body_impl_def[llvm_inline]
   rounds_dp_impl_def[llvm_inline] init_dp_body_impl_def[llvm_inline] init_dp_impl_def[llvm_inline] dp_impl_def[llvm_inline]
-  grelax_try_impl_def[llvm_inline] grelax_body_impl_def[llvm_inline] bdp_step_impl_def[llvm_inline]
+  grelax_try_impl_def[llvm_inline] grelax_at_impl_def[llvm_inline] bdp_edge_body_impl_def[llvm_inline] bdp_step_impl_def[llvm_inline]
   bdp_source_cond_impl_def[llvm_inline] bdp_source_body_impl_def[llvm_inline] bdp_source_impl_def[llvm_inline]
   bdp_phase_body_impl_def[llvm_inline] bdp_phase_impl_def[llvm_inline] run_on_dp_body_impl_def[llvm_inline]
   run_on_dp_impl_def[llvm_inline] run_on_dp_arrays_impl_def[llvm_inline] bdp_rr_impl_def[llvm_inline]

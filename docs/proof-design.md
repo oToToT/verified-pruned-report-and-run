@@ -170,7 +170,8 @@ or Finished as 0, 1 or 2.
 * **Which sources report.** The set `A` of the abstract proof (unfinished sources with
   the fewest settled vertices) is not stored. Each round computes the minimum length
   `mu` of the settled lists of the unfinished sources, and `s ∈ A` is checked on the fly
-  as `fin[s] = 0 ∧ |L[s]| = mu`.
+  as `fin[s] = 0 ∧ |L[s]| = mu`. Initial Report checks this once per source and skips the
+  out-edges of an inactive source (`initial_report_on_row`).
 * **How many rounds.** `mu` grows by at least one every round
   (`bulldoze_round_progress`), so there are at most `n` rounds. Each costs
   `O(n + m)` besides what the potential pays for.
@@ -195,6 +196,8 @@ for `(x,t)`, 0 for none). `beta` maps the three arrays to the abstract `dp_state
   invariants make exact (`deliver_weight`).
 * **Report for any source set.** The Report programs take a flag (all sources) or the
   finished flags and a length (the active sources of Bulldoze), so Bull+DP can reuse them.
+  As in Bulldoze, Initial Report checks a source once and skips its out-edges if it is
+  inactive.
 * **The potential.** `psiD = 800·Φ_settle + 650·Φ_scan + 100·Φ_stack + 40·Φ_pointer`, with
   the Double-Pruned `Φ_scan` (its availability includes the predecessor). Settling without
   relaxations still pays for the new scans it makes possible (`Phi_scan_dp_settle_dp`).
@@ -207,16 +210,21 @@ Bull+DP combines the two implementations above: the arrays of Double-Pruned, the
 flags of Bulldoze, the Bulldoze Phase with deferred relaxations, and the Double-Pruned
 Report for the active sources.
 
-* **Three passes per step.** The abstract step advances all pointers, then relaxes the
-  edge behind every Found candidate (`guarded_relax_dp`), then compares the candidates on
-  the relaxed distances. The code runs the verified advance-and-compare loop of Bulldoze,
-  the relaxation loop, and the first loop again. The second run moves no pointer
-  (`advanced_relaxed`: advancing is idempotent), so its comparison is the one the abstract
-  step makes.
+* **One pass per step.** The abstract step advances all pointers, then relaxes the edge
+  behind every Found candidate (`guarded_relax_dp`), then compares the candidates on the
+  relaxed distances. The code does all three for one edge before it moves on to the next.
+  The result is the same for two reasons:
+  * The relaxation of an edge reads only that edge's pointer, so the later edges may still
+    have their old pointers (`guarded_relax_with_ptr`).
+  * A relaxation lowers only the entry of its own candidate (`guarded_relax_entry`), and
+    that candidate is compared right after it. The running minimum therefore stays the
+    minimum over the relaxed distances (`acc_ok_step`).
 * **The Run invariant and the progress of a round** were lifted out of the abstract proof
   (`run_inv_bdp`, `report_run_dp_progress`), as they had been for Bulldoze.
-* **The potential.** `psiBD = psiD + 650·Phi_bull`. The three passes cost about 620 per
-  out-edge, which `Phi_bull` pays for when a step settles a vertex.
+* **The potential.** `psiBD = psiD + 460·Phi_bull`. The pass costs at most 433 per out-edge,
+  which `Phi_bull` pays for when a step settles a vertex.
 
-The constant is larger: `5000·(n+1)·(n+m+1)` for the core and `5100·(n+1)·(n+m+1)` with the
-signed-weight wrapper (`bdp_impl_correct`, `bdp_apsp_impl_correct`).
+The constant is larger: `3500·(n+1)·(n+m+1)` for the core and `3600·(n+1)·(n+m+1)` with the
+signed-weight wrapper (`bdp_impl_correct`, `bdp_apsp_impl_correct`). It cannot reach 3000
+with these weights: the `n·m` terms add up to about 3220 (1950 from the initial potential,
+1270 per round).
