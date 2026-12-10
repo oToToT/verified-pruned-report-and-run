@@ -5,11 +5,11 @@
 #include <algorithm>
 #include <cstdio>
 #include <limits>
+#include <new>
 
 extern "C" {
 // The entry points, generated together with prr.ll by the export_llvm command at the end
-// of thys/impl/export/PRR_Export.thy. Their theorems state that the input arrays are
-// left unchanged, so passing pointers into const vectors is safe.
+// of thys/impl/export/PRR_Export.thy.
 #include "prr.h"
 
 // Runtime support required by code generated with Isabelle/LLVM.
@@ -43,7 +43,18 @@ void check_size(const CsrGraph& g) {
     throw precondition_error("graph too large: 24 + 13n^2 + 5n + 3m must be below 2^62");
 }
 
-std::int64_t* mut(std::span<const std::int64_t> s) { return const_cast<std::int64_t*>(s.data()); }
+using InputBlock = std::unique_ptr<std::int64_t, decltype(&std::free)>;
+
+// Isabelle's array assertion uses null for [] and a whole allocation of the
+// logical length otherwise. A vector can have spare capacity after deduplication.
+InputBlock copy_input(std::span<const std::int64_t> values) {
+  InputBlock block(nullptr, &std::free);
+  if (values.empty()) return block;
+  block.reset(static_cast<std::int64_t*>(std::malloc(values.size_bytes())));
+  if (!block) throw std::bad_alloc();
+  std::copy(values.begin(), values.end(), block.get());
+  return block;
+}
 
 }  // namespace
 
@@ -106,6 +117,8 @@ std::optional<DistanceMatrix> apsp(const CsrGraph& g, Algorithm algorithm) {
       neg = std::max(neg, static_cast<std::uint64_t>(-(w + 1)) + 1);
   }
   const std::size_t n = g.num_vertices();
+  if (g.offsets().size() != n + 1 || g.weights().size() != g.num_edges())
+    throw precondition_error("inconsistent CSR array lengths");
   if (!(i128(n + 1) * (i128(pos) + i128(n) * neg) < kLimit))
     throw precondition_error(
         "weights too large: (n+1) * (P + n*N) must be below 2^62, where P is the largest "
@@ -115,8 +128,11 @@ std::optional<DistanceMatrix> apsp(const CsrGraph& g, Algorithm algorithm) {
                      : algorithm == Algorithm::double_pruned ? prr_double_pruned_apsp
                      : algorithm == Algorithm::bulldoze_double_pruned ? prr_bulldoze_double_pruned_apsp
                                                              : prr_apsp;
+  const auto offsets = copy_input(g.offsets());
+  const auto targets = copy_input(g.targets());
+  const auto weights = copy_input(g.weights());
   std::int64_t* out = entry(static_cast<std::int64_t>(n), static_cast<std::int64_t>(g.num_edges()),
-                            mut(g.offsets()), mut(g.targets()), mut(g.weights()));
+                            offsets.get(), targets.get(), weights.get());
   DistanceMatrix result(g.num_vertices(), out);
   if (out[0] == 1) return std::nullopt;  // negative cycle
   return result;
